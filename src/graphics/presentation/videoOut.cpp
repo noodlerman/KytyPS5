@@ -1913,5 +1913,7 @@ KYTY_SYSV_ABI int VideoOutAdjustColor(int handle, const VideoOutColorSettings* s
 
 	return DriverState().Get(handle) == nullptr ? VIDEO_OUT_ERROR_INVALID_HANDLE : OK;
 }
-
+int KYTY_SYSV_ABI VideoOutSetGlobalBlendSpace(int handle, int blendSpace) {
+    return 0;
+}
 } // namespace Libs::VideoOut
