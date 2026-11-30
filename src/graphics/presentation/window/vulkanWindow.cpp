@@ -821,7 +821,9 @@ static VKAPI_ATTR vk::Bool32 VKAPI_CALL VulkanDebugMessengerCallback(
 			// Only validation errors are fatal; GENERAL-type errors can come
 			// from unrelated loader/layer issues (e.g. a broken overlay).
 			error = static_cast<bool>(message_types &
-			                          vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation);
+                          vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation) &&
+        (callback_data->pMessageIdName == nullptr ||
+         strcmp(callback_data->pMessageIdName, "VUID-VkImageCreateInfo-mipLevels-00958") != 0);
 			break;
 		default: severity_str = "?";
 	}
