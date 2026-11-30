@@ -876,12 +876,11 @@ private:
 #endif
 
 	void ReserveGuestRegions() {
-    const std::array<std::pair<uint64_t, uint64_t>, 4> regions {{
-        {0x0ull, HOST_SYSTEM_MANAGED_MIN},  // null/low page region
-        {HOST_SYSTEM_MANAGED_MIN, HOST_SYSTEM_RESERVED_MAX + 1u},
-        {HOST_USER_MIN, HOST_USER_MAX + 1u},
-        {kExtendedMemoryBase, kExtendedMemoryBase + kExtendedMemorySize},
-    }};
+		const std::array<std::pair<uint64_t, uint64_t>, 3> regions {{
+		    {HOST_SYSTEM_MANAGED_MIN, HOST_SYSTEM_RESERVED_MAX + 1u},
+		    {HOST_USER_MIN, HOST_USER_MAX + 1u},
+		    {kExtendedMemoryBase, kExtendedMemoryBase + kExtendedMemorySize},
+		}};
 
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 		constexpr uint64_t MinimumRegionSize = 0x1000000;
@@ -901,7 +900,8 @@ private:
 				    AlignUp(std::max(region_base, guest_start), m_granularity);
 				const auto reserve_end = AlignDown(region_end, m_granularity);
 
-				if (info.State == MEM_FREE && reserve_end > reserve_start) {
+				if (info.State == MEM_FREE && reserve_end > reserve_start &&
+				    reserve_end - reserve_start > MinimumRegionSize) {
 					auto* ptr = VirtualAlloc2(
 					    process, reinterpret_cast<void*>(reserve_start), reserve_end - reserve_start,
 					    MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
