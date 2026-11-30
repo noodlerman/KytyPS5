@@ -111,7 +111,7 @@ LIB_DEFINE(InitTextToSpeech2_1);
 LIB_DEFINE(InitUsbd_1);
 LIB_DEFINE(InitUserService_1);
 LIB_DEFINE(InitWebBrowserDialog_1);
-
+LIB_DEFINE(InitAjm_1);
 void InitAll(Loader::SymbolDatabase* s) {
 	InitAudio_1(s);
 	InitConvertKeycode_1(s);
@@ -162,6 +162,7 @@ void InitAll(Loader::SymbolDatabase* s) {
 	LibGen5::InitVideoOut_1(s);
 	LibGen5::VrrStatus::InitVideoOutVrrStatus_1(s);
 	InitWebBrowserDialog_1(s);
+	InitAjm_1(s);
 }
 
 namespace LibContentExport {
