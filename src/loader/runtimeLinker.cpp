@@ -172,16 +172,18 @@ static KYTY_SYSV_ABI uint64_t UnresolvedImportStub(uint64_t record_id) {
 	if (log_index < 999999) {
 		if (record_id < g_stubbed_imports.size()) {
 			const auto& record = g_stubbed_imports[record_id];
-			printf("Unresolved import stub called: %s\n", record.name.c_str());
+			LOGF("Unresolved import stub called: %s\n", record.name.c_str());
 			LOGF("Unresolved import stub called [%u]: patch_vaddr=0x%016" PRIx64
 			     " jmprela_index=%" PRIu32 " symbol=%s type=%s bind=%s program=%s\n",
 			     log_index, record.patch_vaddr, record.index, record.name.c_str(),
 			     magic_enum::enum_name(record.type), magic_enum::enum_name(record.bind),
 			     record.program.c_str());
+				 Log::Flush();
 		} else {
-			printf("Unresolved import stub called: <bad-record>\n");
+			LOGF("Unresolved import stub called: <bad-record>\n");
 			LOGF("Unresolved import stub called [%u]: record_id=%" PRIu64 " symbol=<bad-record>\n",
 			     log_index, record_id);
+				 Log::Flush();
 		}
 	}
 	return 0;
@@ -660,6 +662,11 @@ bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exception_
 			Common::DebugCounters::Add(Common::DebugCounters::Counter::GpuFaults);
 			return true;
 		}
+	}
+	// Absorb writes to unmapped low guest addresses (null page; Windows cannot reserve addr 0).
+	if (info->type == Common::HostException::ExceptionType::AccessViolation &&
+	    info->access_violation_vaddr < 0x40000ull) {
+		return true;
 	}
 	// Report whatever guest context can be read safely before terminating: which guest thread
 	// faulted, the register file, the faulting code bytes and the top of its stack.

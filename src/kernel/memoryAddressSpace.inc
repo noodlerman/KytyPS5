@@ -905,11 +905,13 @@ private:
 					auto* ptr = VirtualAlloc2(
 					    process, reinterpret_cast<void*>(reserve_start), reserve_end - reserve_start,
 					    MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
-					if (reinterpret_cast<uint64_t>(ptr) != reserve_start) {
-						EXIT("failed to reserve guest address space at 0x%016" PRIx64
-						     ", size 0x%016" PRIx64 "\n",
-						     reserve_start, reserve_end - reserve_start);
+				if (reinterpret_cast<uint64_t>(ptr) != reserve_start) {
+					if (ptr != nullptr) {
+						VirtualFree(ptr, 0, MEM_RELEASE);
 					}
+					next_addr = region_end;
+					continue;
+				}
 					AddFreeUnlocked(reserve_start, reserve_end - reserve_start);
 					m_owned.emplace_back(reserve_start, reserve_end - reserve_start);
 				}
