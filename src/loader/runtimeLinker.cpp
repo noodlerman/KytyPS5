@@ -158,6 +158,7 @@ static uint64_t RegisterStubbedImport(uint32_t index, const Program* program,
 	record.type        = ri.type;
 	record.bind        = ri.bind;
 	record.program     = Common::PathToString(program->file_name);
+	LOGF("Stubbed import: %s (from %s)\n", ri.name.c_str(), record.program.c_str());
 	g_stubbed_imports.push_back(record);
 	const auto record_id                     = g_stubbed_imports.size() - 1;
 	const auto thunk                         = AllocateUnresolvedImportThunk(record_id);
