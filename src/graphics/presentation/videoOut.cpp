@@ -486,12 +486,7 @@ static int DeleteVideoOutEvent(int handle, EventQueue::KernelEqueue eq, VideoOut
 
 // A flip is due once flip_rate + 1 vblanks have passed since the last flip, so a late frame flips
 // at the next vblank.
-/*/
 static bool IsFlipDueLocked(const VideoOutConfig& cfg) {
-	const auto interval = static_cast<uint64_t>(cfg.flip_rate) + 1;
-
-	return interval <= 1 || cfg.vblank_status.count - cfg.flip_vblank >= interval;
-}*/static bool IsFlipDueLocked(const VideoOutConfig& cfg) {
 	const auto interval = static_cast<uint64_t>(cfg.flip_rate) + 1;
 
 	if (interval <= 1) {
