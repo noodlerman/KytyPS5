@@ -596,12 +596,11 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
 	const auto name = [&](size_t stage, const char* stage_name) {
 		return stages[stage] != nullptr ? stage_name : nullptr;
 	};
-	// amdvlk on Polaris is known to fail vkCreateGraphicsPipelines for these shader
-	// hashes and to corrupt the process heap while doing so (detected later as
+	// amdvlk on Polaris is known to fail vkCreateGraphicsPipelines for this pixel
+	// shader and to corrupt the process heap while doing so (detected later as
 	// 0xc0000374 inside an unrelated driver allocation). Skip the driver call
 	// entirely; the failure path below drops the pipeline as usual.
-	static const uint64_t kDriverHeapCorruptShaders[] = {0x6f9e978243267b71ull,
-	                                                     0x35062359573ec117ull};
+	static const uint64_t kDriverHeapCorruptShaders[] = {0x35062359573ec117ull};
 	bool driver_heap_corrupt = false;
 	for (const auto* stage: stages) {
 		if (stage == nullptr) {
@@ -629,8 +628,12 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
 	}
 	if (result != vk::Result::eSuccess) {
 		// Dump every input of vkCreateGraphicsPipelines so the failure can be replayed
-		// in a standalone harness (tools/spvtest).
+		// in a standalone harness (tools/spvtest). Blacklisted pipelines skip the
+		// driver call on purpose; their inputs are already dumped.
 		try {
+			if (driver_heap_corrupt) {
+				throw 0;
+			}
 			std::vector<std::string> lines;
 			lines.push_back(fmt::format("vs={:016x} hs={:016x} ds={:016x} ps={:016x}", hash(0),
 			                            hash(1), hash(2), hash(3)));
