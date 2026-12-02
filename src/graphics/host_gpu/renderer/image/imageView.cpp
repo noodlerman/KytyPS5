@@ -325,6 +325,19 @@ vk::ImageView Image::FindView(const ImageViewInfo& view_info) {
 	vk::ImageViewUsageCreateInfo usage {};
 	usage.usage = is_storage ? vk::ImageUsageFlagBits::eStorage
 	                         : image.usage & ~vk::ImageUsageFlagBits::eStorage;
+	if (!is_storage) {
+		// A view may only declare usages its format supports; some host drivers
+		// (amdvlk on Polaris) report e.g. E5B9G9R9_UFLOAT_PACK32 as image-creatable
+		// but without VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT.
+		const auto features =
+		    m_graphics.GetFormatProperties(normalized.format).optimalTilingFeatures;
+		if (!(features & vk::FormatFeatureFlagBits::eColorAttachment)) {
+			usage.usage &= ~vk::ImageUsageFlagBits::eColorAttachment;
+		}
+		if (!(features & vk::FormatFeatureFlagBits::eDepthStencilAttachment)) {
+			usage.usage &= ~vk::ImageUsageFlagBits::eDepthStencilAttachment;
+		}
+	}
 	// 8 and 8_8 sRGB views of UNorm images only sample.
 	if (normalized.format == vk::Format::eR8Srgb || normalized.format == vk::Format::eR8G8Srgb) {
 		usage.usage &= ~vk::ImageUsageFlagBits::eColorAttachment;
