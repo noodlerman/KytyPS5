@@ -1184,6 +1184,10 @@ if(KYTY_CLANG_CL)
 		"/DEBUG:FULL"
 		"/PDB:${KYTY_EMULATOR_PDB_LINK_PATH}"
 		"/lldmap:${KYTY_EMULATOR_MAP_LINK_PATH}"
+		# Shader recompilation recurses over IR value graphs; a 262K-word compute
+		# shader overflowed the default 1 MB reserve (0xc00000fd in a manifest
+		# worker). Reserve only: commit still grows on demand.
+		"/STACK:67108864"
 	)
 	add_custom_command(TARGET kyty_emulator POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KYTY_THIRD_PARTY_DIR}/winpthread/bin/libwinpthread-1.dll" $<TARGET_FILE_DIR:kyty_emulator>/libwinpthread-1.dll)
 elseif(WIN32 OR LINUX)
@@ -1191,6 +1195,9 @@ elseif(WIN32 OR LINUX)
 	# LINK_FLAGS is a space-delimited string: a -Map path containing spaces would
 	# be split into bogus arguments, so pass it as a discrete link option instead.
 	target_link_options(kyty_emulator PRIVATE "-Wl,-Map=${KYTY_EMULATOR_MAP_LINK_PATH}")
+	if(WIN32 AND MSVC)
+		target_link_options(kyty_emulator PRIVATE "/STACK:67108864")
+	endif()
 endif()
 
 if(LINUX)
