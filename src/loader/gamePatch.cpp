@@ -38,6 +38,7 @@ struct Plan {
 	std::vector<Write>       writes;
 	std::vector<std::string> mod_names;
 	std::vector<uint64_t>    cave_pages;
+	uint64_t                 source_base = 0;
 };
 
 using Json = nlohmann::json;
@@ -170,6 +171,7 @@ bool Matches(Plan* plan, const Program& program, uint64_t* source_base) {
 			if (anchor->source_address >= rva) {
 				*source_base = anchor->source_address - rva;
 				if (TranslateAndValidate(plan, program, *source_base)) {
+					plan->source_base = *source_base;
 					return true;
 				}
 			}
@@ -221,7 +223,51 @@ bool AllocateCave(Plan* plan, const Program& program, std::string* error) {
 	return true;
 }
 
-bool ApplyWrites(Plan* plan, const Program& program, std::string* error) {
+// Cheat payloads can embed absolute addresses baked for the console image (e.g. a
+// "movabs r64, imm64" that loads a game global). The emulator maps the module at a
+// different base_vaddr, so rebase any such immediate that names a loadable segment.
+void RelocateEmbeddedAddresses(const Program& program, uint64_t source_base,
+                               std::vector<uint8_t>* code) {
+	const auto* ehdr = program.elf->GetEhdr();
+	const auto* phdr = program.elf->GetPhdr();
+	if (ehdr == nullptr || phdr == nullptr) {
+		return;
+	}
+	for (size_t i = 0; i + 10 <= code->size(); ++i) {
+		const auto rex = (*code)[i];
+		const auto op  = (*code)[i + 1];
+		if ((rex & 0xF8) != 0x48 || (op & 0xF8) != 0xB8) {
+			continue;
+		}
+		uint64_t imm;
+		std::memcpy(&imm, code->data() + i + 2, sizeof(imm));
+		if (imm < source_base || imm - source_base < 0x1000) {
+			continue;
+		}
+		const auto rva = imm - source_base;
+		bool       in_segment = false;
+		for (Elf64_Half s = 0; s < ehdr->e_phnum; ++s) {
+			const auto& segment = phdr[s];
+			if ((segment.p_type != PT_LOAD && segment.p_type != PT_OS_RELRO) ||
+			    segment.p_memsz == 0 || rva < segment.p_vaddr ||
+			    rva >= segment.p_vaddr + segment.p_memsz) {
+				continue;
+			}
+			in_segment = true;
+			break;
+		}
+		if (!in_segment) {
+			continue;
+		}
+		uint64_t guest_address;
+		Translate(program, source_base, imm, &guest_address);
+		std::memcpy(code->data() + i + 2, &guest_address, sizeof(guest_address));
+		i += 9;
+	}
+}
+
+bool ApplyWrites(Plan* plan, const Program& program, uint64_t source_base,
+                 std::string* error) {
 	if (!AllocateCave(plan, program, error)) {
 		return false;
 	}
@@ -232,8 +278,9 @@ bool ApplyWrites(Plan* plan, const Program& program, std::string* error) {
 			        !IsInsideProgram(program, write.target_address, write.on.size())) != external) {
 				continue;
 			}
-			std::memcpy(reinterpret_cast<void*>(write.target_address), write.on.data(),
-			            write.on.size());
+			auto on = write.on;
+			RelocateEmbeddedAddresses(program, source_base, &on);
+			std::memcpy(reinterpret_cast<void*>(write.target_address), on.data(), on.size());
 			if (!Common::VirtualMemory::FlushInstructionCache(write.target_address,
 			                                                  write.on.size())) {
 				return Fail(error, "could not finalize cheat write");
@@ -281,7 +328,7 @@ bool ApplyPending(Program* program) {
 	         static_cast<unsigned long long>(source_base));
 
 	std::string error;
-	if (!ApplyWrites(g_pending_plan.get(), *program, &error)) {
+	if (!ApplyWrites(g_pending_plan.get(), *program, source_base, &error)) {
 		ReleaseCaves(&g_pending_plan->cave_pages);
 		g_pending_plan.reset();
 		::printf("Game cheat error: %s\n", error.c_str());
