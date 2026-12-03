@@ -801,6 +801,26 @@ static bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exc
 			}
 			report += "\n";
 		}
+		if (const auto where = DescribeGuestAddressForDiagnostics(info->exception_address);
+		    !where.empty()) {
+			report += fmt::format("pc module: {}\n", where);
+		}
+		{
+			void*     frames[32];
+			const int depth = WalkGuestStack(info->rbp, info->rsp, frames,
+			                                 static_cast<int>(std::size(frames)));
+			auto*     linker = Common::Singleton<RuntimeLinker>::Instance();
+			for (int i = 0; i < depth; i++) {
+				const auto  vaddr    = reinterpret_cast<uint64_t>(frames[i]);
+				const auto* program  = linker->FindProgramByAddr(vaddr);
+				report += fmt::format(" [frame {:2}] {:016x}", i, vaddr);
+				if (program != nullptr) {
+					report += fmt::format(" ({}+0x{:x})", program->file_name.filename().string(),
+					                      vaddr - program->base_vaddr);
+				}
+				report += "\n";
+			}
+		}
 		if (IsReadableRange(info->rsp, 32 * sizeof(uint64_t))) {
 			const auto* stack = reinterpret_cast<const uint64_t*>(info->rsp);
 			report += "stack:";
