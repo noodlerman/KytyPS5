@@ -169,10 +169,16 @@ Image::Barriers Image::GetBarriers(vk::ImageLayout                      destinat
 			subresource_states.resize(info.resources.levels * info.resources.layers, state);
 		}
 
-		const uint32_t base_level  = partial ? range->base_level : 0;
-		const uint32_t level_count = partial ? range->level_count : info.resources.levels;
-		const uint32_t base_layer  = partial ? range->base_layer : 0;
-		const uint32_t layer_count = partial ? range->layer_count : info.resources.layers;
+		uint32_t base_level  = partial ? range->base_level : 0;
+		uint32_t level_count = partial ? range->level_count : info.resources.levels;
+		uint32_t base_layer  = partial ? range->base_layer : 0;
+		uint32_t layer_count = partial ? range->layer_count : info.resources.layers;
+		// Guest ranges can name subresources past the host image's clamped mip count.
+		if (base_level >= info.resources.levels || base_layer >= info.resources.layers) {
+			return {};
+		}
+		level_count = std::min(level_count, info.resources.levels - base_level);
+		layer_count = std::min(layer_count, info.resources.layers - base_layer);
 		for (uint32_t level = base_level; level < base_level + level_count; level++) {
 			for (uint32_t layer = base_layer; layer < base_layer + layer_count; layer++) {
 				const auto index = level * info.resources.layers + layer;
