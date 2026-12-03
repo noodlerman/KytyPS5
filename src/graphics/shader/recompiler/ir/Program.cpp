@@ -59,41 +59,49 @@ bool IsRuntimeRead(ValueOpcode opcode) {
 
 bool EquivalentValue(const ResourcePlan& program, Value left, Value right,
                      std::vector<std::pair<const Inst*, const Inst*>>& visited) {
-	left  = left.Resolve();
-	right = right.Resolve();
-	if (left == right) {
-		return true;
-	}
-	if (left.IsImmediate() || right.IsImmediate() || left.GetType() != right.GetType()) {
-		return false;
-	}
-	const auto* lhs = left.TryInstruction();
-	const auto* rhs = right.TryInstruction();
-	if (lhs == nullptr || rhs == nullptr || lhs->GetOpcode() != rhs->GetOpcode() ||
-	    lhs->NumArgs() != rhs->NumArgs()) {
-		return false;
-	}
-	if (std::ranges::find(visited, std::pair {lhs, rhs}) != visited.end()) {
-		return true;
-	}
-	visited.emplace_back(lhs, rhs);
-	if (IsRuntimeRead(lhs->GetOpcode())) {
-		const auto li = lhs->Flags<MemoryFlags>().index;
-		const auto ri = rhs->Flags<MemoryFlags>().index;
-		if (li >= program.memory_info.size() || ri >= program.memory_info.size() ||
-		    program.memory_info[li] != program.memory_info[ri]) {
+	// Iterative: the value graphs of large shaders are deeper than any reasonable
+	// call stack — a 262K-word compute shader overflowed 64 MB of stack here.
+	// `visited` keeps its coinductive meaning: a repeated (lhs, rhs) pair is
+	// assumed equal, exactly as the recursive formulation did.
+	std::vector<std::pair<Value, Value>> pending;
+	pending.emplace_back(left, right);
+	while (!pending.empty()) {
+		const auto [raw_left, raw_right] = pending.back();
+		pending.pop_back();
+		const auto left  = raw_left.Resolve();
+		const auto right = raw_right.Resolve();
+		if (left == right) {
+			continue;
+		}
+		if (left.IsImmediate() || right.IsImmediate() || left.GetType() != right.GetType()) {
 			return false;
 		}
-	} else if (lhs->GetOpcode() != ValueOpcode::ReadConst &&
-	           lhs->Flags<uint64_t>() != rhs->Flags<uint64_t>()) {
-		return false;
-	}
-	for (size_t index = 0; index < lhs->NumArgs(); index++) {
-		if (lhs->GetOpcode() == ValueOpcode::Phi && lhs->PhiBlock(index) != rhs->PhiBlock(index)) {
+		const auto* lhs = left.TryInstruction();
+		const auto* rhs = right.TryInstruction();
+		if (lhs == nullptr || rhs == nullptr || lhs->GetOpcode() != rhs->GetOpcode() ||
+		    lhs->NumArgs() != rhs->NumArgs()) {
 			return false;
 		}
-		if (!EquivalentValue(program, lhs->Arg(index), rhs->Arg(index), visited)) {
+		if (std::ranges::find(visited, std::pair {lhs, rhs}) != visited.end()) {
+			continue;
+		}
+		visited.emplace_back(lhs, rhs);
+		if (IsRuntimeRead(lhs->GetOpcode())) {
+			const auto li = lhs->Flags<MemoryFlags>().index;
+			const auto ri = rhs->Flags<MemoryFlags>().index;
+			if (li >= program.memory_info.size() || ri >= program.memory_info.size() ||
+			    program.memory_info[li] != program.memory_info[ri]) {
+				return false;
+			}
+		} else if (lhs->GetOpcode() != ValueOpcode::ReadConst &&
+		           lhs->Flags<uint64_t>() != rhs->Flags<uint64_t>()) {
 			return false;
+		}
+		for (size_t index = 0; index < lhs->NumArgs(); index++) {
+			if (lhs->GetOpcode() == ValueOpcode::Phi && lhs->PhiBlock(index) != rhs->PhiBlock(index)) {
+				return false;
+			}
+			pending.emplace_back(lhs->Arg(index), rhs->Arg(index));
 		}
 	}
 	return true;
