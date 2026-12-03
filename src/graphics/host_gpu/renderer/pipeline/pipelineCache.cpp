@@ -2319,20 +2319,43 @@ void PipelineCache::CompileWorker() {
 			job = std::move(m_jobs.front());
 			m_jobs.pop_front();
 		}
-		if (job->table != nullptr) {
-			if (job->vertex != nullptr) {
-				RunTableJob(*job, *job->vertex);
-			} else if (job->pixel != nullptr) {
-				RunTableJob(*job, *job->pixel);
-			} else {
-				RunTableJob(*job, *job->compute);
+		// A shader the translator or resource tracking cannot handle fails its job instead of
+		// ending the game: the draw or dispatch that waits for it is skipped as unresolvable.
+		const auto fail_job = [&](const char* error) {
+			PipelineCacheLog("shader compile job hash=0x{:016x} failed: {}", job->params.hash,
+			                 error);
+			LockPrograms();
+			if (job->table != nullptr) {
+				job->table->module.reset();
+				job->table->refusal = "compile failed";
+				job->table->done    = true;
+				job->table->waiting->store(true, std::memory_order_release);
+			} else if (const auto in_flight = m_in_flight.find(job->key);
+			           in_flight != m_in_flight.end() && --in_flight->second == 0) {
+				m_in_flight.erase(in_flight);
 			}
-		} else if (job->vertex != nullptr) {
-			RunCompileJob(*job, *job->vertex);
-		} else if (job->pixel != nullptr) {
-			RunCompileJob(*job, *job->pixel);
-		} else {
-			RunCompileJob(*job, *job->compute);
+			UnlockPrograms();
+		};
+		try {
+			if (job->table != nullptr) {
+				if (job->vertex != nullptr) {
+					RunTableJob(*job, *job->vertex);
+				} else if (job->pixel != nullptr) {
+					RunTableJob(*job, *job->pixel);
+				} else {
+					RunTableJob(*job, *job->compute);
+				}
+			} else if (job->vertex != nullptr) {
+				RunCompileJob(*job, *job->vertex);
+			} else if (job->pixel != nullptr) {
+				RunCompileJob(*job, *job->pixel);
+			} else {
+				RunCompileJob(*job, *job->compute);
+			}
+		} catch (const std::exception& error) {
+			fail_job(error.what());
+		} catch (...) {
+			fail_job("unknown exception");
 		}
 	}
 }
