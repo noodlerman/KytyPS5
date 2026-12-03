@@ -53,7 +53,8 @@ std::vector<Value> PhiWeb(Value value) {
 
 uint32_t PossibleU32Bits(Value value, const auto& normalize) {
 	std::unordered_map<const Inst*, uint32_t> known;
-	const auto visit = [&](auto&& self, Value at) -> uint32_t {
+	const auto visit = [&](auto&& self, Value at, uint32_t depth) -> uint32_t {
+		if (depth >= 2048u) return UINT32_MAX;
 		at = normalize(at);
 		if (at.IsImmediate()) return at.GetType() == Type::U32 ? at.U32() : UINT32_MAX;
 		const auto* inst = at.TryInstruction();
@@ -62,7 +63,7 @@ uint32_t PossibleU32Bits(Value value, const auto& normalize) {
 		const auto [entry, inserted] = known.try_emplace(inst, UINT32_MAX);
 		if (!inserted) return entry->second;
 		auto& bits = entry->second;
-		const auto arg = [&](uint32_t index) { return self(self, inst->Arg(index)); };
+		const auto arg = [&](uint32_t index) { return self(self, inst->Arg(index), depth + 1u); };
 		switch (inst->GetOpcode()) {
 			case ValueOpcode::BitwiseAnd32: bits = arg(0) & arg(1); break;
 			case ValueOpcode::BitwiseOr32:
@@ -98,7 +99,7 @@ uint32_t PossibleU32Bits(Value value, const auto& normalize) {
 		}
 		return bits;
 	};
-	return visit(visit, value);
+	return visit(visit, value, 0u);
 }
 
 uint32_t PossibleU32Bits(Value value) {
@@ -3037,30 +3038,34 @@ private:
 			} else if (state.value == Value(0u)) {
 				equation.terms = {1u};
 			} else if (inst != nullptr) {
-				const auto constant = [&](const auto& self, Value value) -> std::optional<uint32_t> {
+				const auto constant = [&](const auto& self, Value value, uint32_t depth)
+				    -> std::optional<uint32_t> {
+					if (depth >= 2048u) return {};
 					uint32_t literal;
 					if (ImmediateU32(value, literal)) return literal;
 					if (state.word != UINT32_MAX && EquivalentValue(m_program, value, word)) return state.word;
 					const auto* operation = value.Resolve().TryInstruction();
 					if (operation == nullptr || operation->GetOpcode() != ValueOpcode::BitwiseAnd32) return {};
-					const auto left = self(self, operation->Arg(0));
-					const auto right = self(self, operation->Arg(1));
+					const auto left = self(self, operation->Arg(0), depth + 1u);
+					const auto right = self(self, operation->Arg(1), depth + 1u);
 					return left && right ? std::optional {*left & *right} : std::nullopt;
 				};
-				const auto condition = [&](const auto& self, Value value) -> std::optional<bool> {
+				const auto condition = [&](const auto& self, Value value, uint32_t depth)
+				    -> std::optional<bool> {
+					if (depth >= 2048u) return {};
 					value = value.Resolve();
 					if (value.IsImmediate() && value.GetType() == Type::U1) return value.U1();
 					if (Implies(state.guard, value) || Implies(load_guard, value)) return true;
 					const auto* test = value.TryInstruction();
 					if (test == nullptr) return {};
 					if (test->GetOpcode() == ValueOpcode::LogicalAnd) {
-						const auto left = self(self, test->Arg(0));
-						const auto right = self(self, test->Arg(1));
+						const auto left = self(self, test->Arg(0), depth + 1u);
+						const auto right = self(self, test->Arg(1), depth + 1u);
 						if ((left && !*left) || (right && !*right)) return false;
 						if (left && right) return *left && *right;
 					} else if (test->GetOpcode() == ValueOpcode::IEqual32) {
-						const auto left = constant(constant, test->Arg(0));
-						const auto right = constant(constant, test->Arg(1));
+						const auto left = constant(constant, test->Arg(0), depth + 1u);
+						const auto right = constant(constant, test->Arg(1), depth + 1u);
 						if (left && right) return *left == *right;
 					}
 					return {};
@@ -3088,7 +3093,7 @@ private:
 						                  term(inst->Arg(1), state.guard, state.word)};
 						break;
 					case ValueOpcode::SelectU32: {
-						const auto selected = condition(condition, inst->Arg(0));
+						const auto selected = condition(condition, inst->Arg(0), 0u);
 						if (!selected || *selected) {
 							auto selected_word = state.word;
 							const auto equality = EqualLocalValue(inst->Arg(0), [&](Value key) {
