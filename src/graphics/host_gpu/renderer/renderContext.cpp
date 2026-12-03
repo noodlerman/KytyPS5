@@ -68,6 +68,9 @@ RenderContext::RenderContext(GraphicContext& graphics, const std::filesystem::pa
       m_image_heap(*this, m_page_manager) {
 	EXIT_NOT_IMPLEMENTED(!Common::Thread::IsMainThread());
 	m_ray_tracing = std::make_unique<RayTracing>(*this);
+	// Every member exists now: the cache's warmup and workers create pipelines and walk shaders
+	// whose image heap and caches they need.
+	m_pipeline_cache.Start();
 }
 
 RenderContext::~RenderContext() {

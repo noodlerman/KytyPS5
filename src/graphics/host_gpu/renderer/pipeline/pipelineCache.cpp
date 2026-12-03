@@ -1415,17 +1415,22 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
 PipelineCache::PipelineCache(GraphicContext&                         graphics,
                              ShaderRecompiler::IR::ImageHeapSource* image_heap,
                              const std::filesystem::path&           shader_store)
-    : m_graphics(graphics), m_image_heap(image_heap),
+    : m_graphics(graphics), m_image_heap(image_heap), m_shader_store(shader_store),
       m_next_driver_cache_save(std::chrono::steady_clock::now() + DriverCacheSaveInterval) {
 	EXIT_NOT_IMPLEMENTED(!Common::Thread::IsMainThread());
 	InitializeDriverCache();
+}
+
+void PipelineCache::Start() {
+	EXIT_IF(m_started);
+	m_started = true;
 	// A recording takes what the session compiles: programs the store compiled would be missing
 	// from it, as the store keeps no stage input.
-	if (Config::PipelineManifestRecord() && !shader_store.empty()) {
+	if (Config::PipelineManifestRecord() && !m_shader_store.empty()) {
 		PipelineCacheLog("Shader cache: not used while the pipeline manifest records");
 		WarmUp({});
 	} else {
-		WarmUp(shader_store);
+		WarmUp(m_shader_store);
 	}
 	// Before the manifest's threads, which give them work.
 	StartHelpers();

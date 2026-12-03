@@ -412,6 +412,11 @@ public:
 	PipelineCache(GraphicContext& graphics, ShaderRecompiler::IR::ImageHeapSource* image_heap,
 	              const std::filesystem::path& shader_store = {});
 	~PipelineCache();
+	// Warms up the shader store and starts the compile and pipeline threads. Separate from the
+	// constructor: they create pipelines whose layouts name the context's image heap and whose
+	// shaders' resource walks read its caches, which do not exist until RenderContext's members
+	// are all constructed.
+	void Start();
 	KYTY_CLASS_NO_COPY(PipelineCache);
 	// Finishes the queued writes and stops the store thread, then writes the driver cache if it
 	// changed.
@@ -583,6 +588,8 @@ private:
 	bool                                   m_guest_traversal = false;
 	vk::PipelineCache             m_driver_cache = nullptr;
 	std::filesystem::path         m_driver_cache_path;
+	std::filesystem::path         m_shader_store;
+	bool                          m_started = false;
 	// Guards the driver cache state below, which the timer thread also reads.
 	std::mutex                    m_driver_cache_mutex;
 	std::chrono::steady_clock::time_point m_next_driver_cache_save;
