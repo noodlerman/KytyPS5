@@ -2342,6 +2342,9 @@ void PipelineCache::CompileWorker() {
 			UnlockPrograms();
 		};
 		try {
+			// EXIT only throws inside a SoftExitScope; without one a tracking failure would end
+			// the process instead of failing the job.
+			Common::SoftExitScope soft_exit;
 			if (job->table != nullptr) {
 				if (job->vertex != nullptr) {
 					RunTableJob(*job, *job->vertex);
