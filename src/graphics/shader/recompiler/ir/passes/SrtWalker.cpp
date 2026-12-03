@@ -326,14 +326,20 @@ public:
 	bool Run(Value value) { return Validate(value); }
 
 private:
-	bool ValidateArguments(const Inst& inst, bool require_uniform) {
+	// SSA dependency chains of huge shaders can be tens of thousands of values deep; the
+	// recursion is cycle-guarded but not depth-bounded, so cap it and let the value fail
+	// validation instead of overflowing the stack.
+	static constexpr uint32_t MaxValidateDepth = 2048;
+
+	bool ValidateArguments(const Inst& inst, bool require_uniform, uint32_t depth) {
 		for (size_t index = 0; index < inst.NumArgs(); index++) {
-			if (!Validate(inst.Arg(index), require_uniform)) return false;
+			if (!Validate(inst.Arg(index), require_uniform, depth + 1)) return false;
 		}
 		return true;
 	}
 
-	bool Validate(Value value, bool require_uniform = true) {
+	bool Validate(Value value, bool require_uniform = true, uint32_t depth = 0) {
+		if (depth >= MaxValidateDepth) return false;
 		value = value.Resolve();
 		// Host floating-point evaluation does not model shader rounding/denormal modes.
 		if (m_type != RuntimeValueType::Any &&
@@ -384,19 +390,19 @@ private:
 			if (m_type != RuntimeValueType::Any) {
 				const auto active_mask = m_active_mask;
 				m_active_mask          = {};
-				const bool valid       = Validate(m_program.srt_reads[slot.U32()].value);
+				const bool valid       = Validate(m_program.srt_reads[slot.U32()].value, true, depth + 1);
 				m_active_mask          = active_mask;
 				if (!valid) return finish(false);
 			}
 		}
-		if (!require_uniform) return finish(ValidateArguments(*inst, false));
+		if (!require_uniform) return finish(ValidateArguments(*inst, false, depth));
 		if (!m_active_mask.IsEmpty() && IsRuntimeSelect(op) && inst->NumArgs() == 3 &&
 		    inst->Arg(0).Resolve() == m_active_mask) {
 			// Empty EXEC reads lane zero, so ignored operands still require integer types.
-			if (m_type != RuntimeValueType::Any && !Validate(inst->Arg(2), false)) {
+			if (m_type != RuntimeValueType::Any && !Validate(inst->Arg(2), false, depth + 1)) {
 				return finish(false);
 			}
-			return finish(Validate(inst->Arg(1)));
+			return finish(Validate(inst->Arg(1), true, depth + 1));
 		}
 		if (op == ValueOpcode::UndefU1 || op == ValueOpcode::UndefU32 || op == ValueOpcode::Void) {
 			return finish(false);
@@ -425,26 +431,26 @@ private:
 			              axis.IsImmediate() && axis.GetType() == Type::U32 && axis.U32() < 3u);
 		}
 		if (op == ValueOpcode::Phi) {
-			if (m_type != RuntimeValueType::Any && !ValidateArguments(*inst, false)) {
+			if (m_type != RuntimeValueType::Any && !ValidateArguments(*inst, false, depth)) {
 				return finish(false);
 			}
 			const auto invariant = ResolveInvariantPhi(m_program, value);
 			if (invariant.IsEmpty()) {
 				return finish(false);
 			}
-			return finish(Validate(invariant));
+			return finish(Validate(invariant, true, depth + 1));
 		}
 		if (op == ValueOpcode::ReadFirstLane) {
 			if (inst->NumArgs() != 2 || inst->Arg(0).GetType() != Type::U32 ||
 			    inst->Arg(1).GetType() != Type::U1) {
 				return finish(false);
 			}
-			if (m_type != RuntimeValueType::Any && !Validate(inst->Arg(1), false)) {
+			if (m_type != RuntimeValueType::Any && !Validate(inst->Arg(1), false, depth + 1)) {
 				return finish(false);
 			}
 			const auto active_mask = m_active_mask;
 			m_active_mask          = inst->Arg(1).Resolve();
-			const bool valid       = Validate(inst->Arg(0));
+			const bool valid       = Validate(inst->Arg(0), true, depth + 1);
 			m_active_mask          = active_mask;
 			return finish(valid);
 		}
@@ -466,8 +472,8 @@ private:
 			}
 			if (op == ValueOpcode::LoadBufferU32) {
 				const auto guard = inst->Arg(4).Resolve();
-				return finish(Validate(inst->Arg(0)) &&
-				              ((!m_active_mask.IsEmpty() && guard == m_active_mask) || Validate(guard)));
+				return finish(Validate(inst->Arg(0), true, depth + 1) &&
+				              ((!m_active_mask.IsEmpty() && guard == m_active_mask) || Validate(guard, true, depth + 1)));
 			}
 		} else if (op == ValueOpcode::CompositeExtractU64) {
 			const auto index = inst->NumArgs() == 2 ? inst->Arg(1).Resolve() : Value {};
@@ -496,7 +502,7 @@ private:
 		           op != ValueOpcode::LoadAddressU32 && !IsRuntimeUniformOp(op)) {
 			return finish(false);
 		}
-		return finish(ValidateArguments(*inst, true));
+		return finish(ValidateArguments(*inst, true, depth));
 	}
 
 	const ResourcePlan&             m_program;
