@@ -602,8 +602,7 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
 	// vertex shader fails with *every* pixel shader tried in-game even though it
 	// creates fine in the standalone harness, so pipeline state matters. Skip
 	// the driver call entirely; the failure path below drops the pipeline.
-	static const uint64_t kDriverHeapCorruptShaders[] = {0x6f9e978243267b71ull,
-	                                                     0x35062359573ec117ull,
+	static const uint64_t kDriverHeapCorruptShaders[] = {0x35062359573ec117ull,
 	                                                     0x267a9e204477c558ull,
 	                                                     0xfec142036a364a6full};
 	bool driver_heap_corrupt = false;
