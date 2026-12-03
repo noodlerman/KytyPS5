@@ -182,6 +182,10 @@ void RenderExecutor::ResolveRenderColorTarget(CommandBuffer& buffer, RenderColor
 	const auto target_format =
 	    TextureGetRenderTargetFormat(m_context.GetGraphics(), rt.info.format, rt.info.channel_type,
 	                                 rt.info.channel_order);
+	// Guest registers can declare more mips than the extent's chain holds (the hardware
+	// clamps); the host image can only have floor(log2(longest side)) + 1 levels.
+	const uint32_t host_levels =
+	    std::min(levels, static_cast<uint32_t>(std::bit_width(std::max({width, height, depth}))));
 	// A surface with one stored level starts every MIP_LEVEL at the base address, so a level with
 	// mip 0's padded pitch aliases mip 0's top-left texels.
 	uint32_t mip = rt.view.current_mip_level;
@@ -191,9 +195,9 @@ void RenderExecutor::ResolveRenderColorTarget(CommandBuffer& buffer, RenderColor
 	        TileGetTexturePitch(target_format.guest_format, width, rt.attrib3.tile_mode)) {
 		mip = 0;
 	}
-	if (mip >= levels) {
-		EXIT("unsupported render-target mip range: current=%u levels=%u\n",
-		     rt.view.current_mip_level, levels);
+	if (mip >= host_levels) {
+		EXIT("unsupported render-target mip range: current=%u levels=%u host_levels=%u\n",
+		     rt.view.current_mip_level, levels, host_levels);
 	}
 	const auto bytes_per_element = target_format.bytes_per_element;
 	if (bytes_per_element == 0) {
@@ -229,7 +233,7 @@ void RenderExecutor::ResolveRenderColorTarget(CommandBuffer& buffer, RenderColor
 	desc.info.guest_format = target_format.guest_format;
 	desc.info.type         = volume ? Prospero::ImageType::kColor3D : Prospero::ImageType::kColor2D;
 	desc.info.extent       = {width, height, depth};
-	desc.info.resources       = {levels, volume ? 1u : view.image_layers};
+	desc.info.resources       = {host_levels, volume ? 1u : view.image_layers};
 	desc.info.bytes_per_block = bytes_per_element;
 	desc.info.samples         = samples;
 	desc.info.tile_mode       = rt.attrib3.tile_mode;
