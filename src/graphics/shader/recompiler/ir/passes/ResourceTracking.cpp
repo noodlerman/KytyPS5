@@ -4526,7 +4526,14 @@ private:
 			Value key;
 		};
 		std::vector<Choice> choices;
-		const auto visit = [&](const auto& self, DescriptorSource descriptor) -> uint32_t {
+		// The choice graph of a huge shader can be deeper than the call stack (each level copies
+		// a DescriptorSource) or exponentially wide; past the bound the plan is refused and the
+		// descriptor keeps the ordinary paths.
+		constexpr uint32_t MaxChoiceDepth = 128;
+		constexpr size_t   MaxChoices     = 8192;
+		const auto visit = [&](const auto& self, DescriptorSource descriptor,
+		                       uint32_t depth) -> uint32_t {
+			if (depth > MaxChoiceDepth || choices.size() >= MaxChoices) return UINT32_MAX;
 			for (auto& word: descriptor.dwords) word = word.Resolve();
 			for (uint32_t i = 0; i < choices.size(); ++i)
 				if (choices[i].descriptor.dwords == descriptor.dwords) return i;
@@ -4590,7 +4597,7 @@ private:
 					}
 					child.dwords[word] = selected->Arg(incoming);
 				}
-				const auto next = self(self, child);
+				const auto next = self(self, child, depth + 1u);
 				if (next == UINT32_MAX) return UINT32_MAX;
 				choices[index].children.push_back(next);
 			}
@@ -4599,7 +4606,7 @@ private:
 		DescriptorSource root;
 		root.dword_count = handle.NumArgs();
 		for (uint32_t word = 0; word < root.dword_count; ++word) root.dwords[word] = handle.Arg(word);
-		if (visit(visit, root) == UINT32_MAX || choices.front().branch == nullptr) return false;
+		if (visit(visit, root, 0u) == UINT32_MAX || choices.front().branch == nullptr) return false;
 		DescriptorSource finite_source;
 		finite_source.dword_count = root.dword_count;
 		finite_source.dwords.fill(Value(0u));
