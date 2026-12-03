@@ -1510,6 +1510,9 @@ struct PipelineCache::ManifestState {
 	uint32_t                              compute          = 0;
 	// Records of any kind dropped after a fatal error (RunDroppable).
 	std::atomic<uint32_t>                 dropped {0};
+	// Programs whose translation threw (RunDroppable in BuildManifestModule()): specialization
+	// records of the same program would fail the same way, and each retry is a full translation.
+	std::unordered_set<ProgramKey, ProgramKeyHash> untranslatable;
 	uint64_t                              build_ns         = 0;
 	uint64_t                              pipeline_ns      = 0;
 	// What building a module and creating a graphics pipeline took lately, for the
@@ -4128,6 +4131,15 @@ void PipelineCache::BuildManifestModule(uint32_t index, std::span<const uint32_t
 	// The record's, or the one a program that reads its strides at run time has for it.
 	auto                specialization = record.specialization;
 	const ShaderModule* compiled       = nullptr;
+	bool known_untranslatable;
+	{
+		std::scoped_lock lock(state.mutex);
+		known_untranslatable = state.untranslatable.contains(key);
+	}
+	if (known_untranslatable) {
+		finish(nullptr, false);
+		return;
+	}
 	LockPrograms();
 	compiled = FindCompiledModule(key, specialization, record.push_data_cursor);
 	UnlockPrograms();
@@ -4140,7 +4152,8 @@ void PipelineCache::BuildManifestModule(uint32_t index, std::span<const uint32_t
 	// A record the translation or the driver cannot handle (it came from another computer) is
 	// dropped, as are those of programs that link the functions they call from guest memory.
 	const auto what = fmt::format("module {:016x}", record.code_hash);
-	RunDroppable(state.dropped, record.from_assets, record.code_hash, 0, what, [&] {
+	const bool ran = RunDroppable(state.dropped, record.from_assets, record.code_hash, 0, what,
+	                              [&] {
 		auto source = ShaderRecompiler::PrepareShaderSource(code, options);
 		if (!source.calls.empty() || source.unsupported_call_pc != UINT32_MAX) {
 			return;
@@ -4167,6 +4180,10 @@ void PipelineCache::BuildManifestModule(uint32_t index, std::span<const uint32_t
 		module          = BuildModule(key, options, std::move(translated), specialization, {},
 		                              record.push_data_cursor, spirv, plain_spirv);
 	});
+	if (!ran) {
+		std::scoped_lock lock(state.mutex);
+		state.untranslatable.insert(key);
+	}
 	if (compiled != nullptr) {
 		finish(compiled, false);
 		return;

@@ -543,7 +543,10 @@ private:
 		// A deque: resolutions ahead of execution keep pointers to modules while new ones are
 		// added.
 		std::deque<ShaderModule>                     modules;
-		bool                                         skip_dispatch = false;
+		bool                                         skip_dispatch   = false;
+		// A translation of this program threw: it would throw the same way on every dispatch,
+		// so the lookup stops retrying it (the modules it already has still serve).
+		bool                                         translate_failed = false;
 		// The module found last by the execution thread and by the others (all under the
 		// program lock): consecutive lookups of a thread mostly repeat it, and a program can
 		// have many modules.

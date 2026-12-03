@@ -1318,7 +1318,7 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
 	bool source_changed = false;
 	if (entry != m_program_cache.end()) {
 		auto& cached = entry->second;
-		if (cached.skip_dispatch) return nullptr;
+		if (cached.skip_dispatch || cached.translate_failed) return nullptr;
 		ShaderModule* module = nullptr;
 		if (cached.call_source) {
 			source_changed = cached.RefreshCallSource(runtime);
@@ -1406,8 +1406,20 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
 		return bind(CompileModule(entry->second, entry->first, options, std::move(translated),
 		                          push_data_cursor, params.code));
 	} catch (const std::exception&) {
+		// The failure is deterministic: remember it so the next dispatch does not translate
+		// (and fail) again. A program that already has modules keeps them.
+		if (entry == m_program_cache.end()) {
+			m_program_cache.emplace(m_lookup_key, Program {.skip_dispatch = true});
+		} else {
+			entry->second.translate_failed = true;
+		}
 		return skip_failure();
 	} catch (...) {
+		if (entry == m_program_cache.end()) {
+			m_program_cache.emplace(m_lookup_key, Program {.skip_dispatch = true});
+		} else {
+			entry->second.translate_failed = true;
+		}
 		return skip_failure();
 	}
 }
