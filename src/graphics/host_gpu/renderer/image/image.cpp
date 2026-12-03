@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <fmt/format.h>
 #include <xxhash.h>
@@ -733,6 +734,21 @@ Image::Image(GraphicContext& graphics, CommandScheduler& scheduler, const ImageI
 	    !info.data.Empty() && info.metadata.compression == VideoOutCompression::Uncompressed;
 	if (info.pixel_format == vk::Format::eUndefined) {
 		return;
+	}
+
+	// The guest can declare more mips than the extent's chain holds; hardware clamps them, and
+	// the host image, its views and its barriers can only cover floor(log2(longest)) + 1 levels.
+	const auto chain_levels = static_cast<uint32_t>(
+	    std::bit_width(std::max({info.extent.width, info.extent.height, info.extent.depth})));
+	if (info.resources.levels > chain_levels) {
+		static std::atomic_bool logged = false;
+		if (!logged.exchange(true, std::memory_order_relaxed)) {
+			LOGF("image declares {} mip levels for a {}x{}x{} extent; clamping to {}\n",
+			     info.resources.levels, info.extent.width, info.extent.height, info.extent.depth,
+			     chain_levels);
+		}
+		info.resources.levels          = chain_levels;
+		stencil_subresources.level_count = chain_levels;
 	}
 
 	vk::ImageCreateInfo create {};
