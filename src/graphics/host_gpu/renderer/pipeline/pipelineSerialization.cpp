@@ -270,8 +270,14 @@ bool PipelineCache::ReadRecord(std::span<const uint8_t> frame_bytes, StoreRecord
 				return false;
 			}
 			record.plan_loaded = ShaderRecompiler::IR::LoadResourcePlan(plan, record.plan);
-			module.module      = CompileSPV(spirv, m_graphics.device);
 			module.spirv_words = static_cast<uint32_t>(spirv.size());
+			if (DriverHeapCorruptShader(record.key.hash)) {
+				// Never reach the driver (vulkanCommon.cpp): the record's metadata stays so
+				// lookups resolve, but the module handle stays null and pipeline creation
+				// drops it through the same blacklist.
+				return true;
+			}
+			module.module      = CompileSPV(spirv, m_graphics.device);
 			if (!plain_spirv.empty()) {
 				module.plain = MakePlainModule(module, plain_spirv, m_graphics.device);
 				if (module.plain == nullptr) {

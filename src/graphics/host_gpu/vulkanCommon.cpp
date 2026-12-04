@@ -9,6 +9,7 @@
 #endif
 #include "graphics/guest_gpu/gpu_defs.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 
@@ -121,6 +122,17 @@ constexpr auto kFormatLookup = MakeFormatLookup();
 vk::Format VulkanFormat(Prospero::BufferFormat guest_format) {
 	const auto index = static_cast<size_t>(guest_format);
 	return index < kFormatLookup.size() ? kFormatLookup[index] : vk::Format::eUndefined;
+}
+
+bool DriverHeapCorruptShader(uint64_t shader_hash) {
+	// The vertex shader fails with *every* pixel shader tried in-game even though it
+	// creates fine in the standalone harness, so pipeline state matters.
+	static constexpr uint64_t kDriverHeapCorruptShaders[] = {0x6f9e978243267b71ull,
+	                                                         0x35062359573ec117ull,
+	                                                         0x267a9e204477c558ull,
+	                                                         0xfec142036a364a6full};
+	return std::ranges::find(kDriverHeapCorruptShaders, shader_hash) !=
+	       std::end(kDriverHeapCorruptShaders);
 }
 
 void RequireVulkanSuccess(vk::Result result, const char* operation) {

@@ -44,6 +44,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <spirv-tools/libspirv.hpp>
 #include <utility>
 #include <vector>
@@ -1169,6 +1170,11 @@ ShaderModule PipelineCache::BuildModule(const ProgramKey&                       
 		}
 	}
 	ValidateShaderSpirv(stage, key.hash, result.spirv, profile.maintenance8);
+	if (DriverHeapCorruptShader(key.hash)) {
+		// Never reach the driver: compiling the module corrupts its heap
+		// (vulkanCommon.cpp). Callers treat a null module handle as a failed build.
+		return {};
+	}
 	ShaderModule module {
 	    .id             = id,
 	    .module         = CompileSPV(result.spirv, m_graphics.device),
@@ -1253,9 +1259,15 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
                                            std::span<const uint32_t>         code) {
 	std::vector<uint32_t> spirv;
 	std::vector<uint32_t> plain_spirv;
-	auto& module = program.modules.emplace_back(
-	    BuildModule(key, options, std::move(translated), program.specialization,
-	                program.FunctionCode(), push_data_cursor, spirv, plain_spirv));
+	auto                built = BuildModule(key, options, std::move(translated),
+	                                        program.specialization, program.FunctionCode(),
+	                                        push_data_cursor, spirv, plain_spirv);
+	if (built.module == nullptr) {
+		// A module the driver must not see (see DriverHeapCorruptShader) or a table-mode
+		// refusal: fail the job like a failed translation so the draw is skipped.
+		throw std::runtime_error("shader module refused by the driver blacklist");
+	}
+	auto& module = program.modules.emplace_back(std::move(built));
 	module.plan = &program.resource_plan;
 	AddedModule(key, program, module, spirv, plain_spirv, options, code, push_data_cursor);
 	return module;
@@ -1299,6 +1311,13 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
 	m_lookup_key.user_data_count = params.user_data_count;
 	BuildStageStaticKey(input_info, m_lookup_key.static_state);
 	AppendNativeRayTracingKey(options.stage, m_lookup_key.static_state, !m_guest_traversal);
+	if (DriverHeapCorruptShader(m_lookup_key.hash)) {
+		// These shaders corrupt the driver heap when the module is compiled
+		// (vulkanCommon.cpp): never translate them, and skip every draw or dispatch
+		// that would use one, as a failed translation's are skipped.
+		m_program_cache.try_emplace(m_lookup_key).first->second.skip_dispatch = true;
+		return nullptr;
+	}
 	auto entry = m_program_cache.find(m_lookup_key);
 	const auto bind = [&](const ShaderModule& module) {
 		input_info.stage = {.module = &module, .resources = &entry->second.resources};
@@ -2290,7 +2309,7 @@ void PipelineCache::RunCompileJob(CompileJob& job, InputInfo& input_info) {
 	// A compute module added: its pipeline is created ahead of its dispatch.
 	const ShaderModule* ahead = nullptr;
 	LockPrograms();
-	if (module) {
+	if (module && module->module != nullptr) {
 		auto entry = m_program_cache.find(job.key);
 		if (entry == m_program_cache.end()) {
 			entry = m_program_cache.try_emplace(job.key, Program {.resource_plan = std::move(*plan)})

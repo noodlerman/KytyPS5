@@ -596,31 +596,12 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
 	const auto name = [&](size_t stage, const char* stage_name) {
 		return stages[stage] != nullptr ? stage_name : nullptr;
 	};
-	// amdvlk on Polaris is known to fail vkCreateGraphicsPipelines for pipelines
-	// containing these shaders and to corrupt the process heap while doing so
-	// (detected later as 0xc0000374 inside an unrelated driver allocation). The
-	// vertex shader fails with *every* pixel shader tried in-game even though it
-	// creates fine in the standalone harness, so pipeline state matters. Skip
-	// the driver call entirely; the failure path below drops the pipeline.
-	static const uint64_t kDriverHeapCorruptShaders[] = {0x6f9e978243267b71ull,
-	                                                     0x35062359573ec117ull,
-	                                                     0x267a9e204477c558ull,
-	                                                     0xfec142036a364a6full};
-	bool driver_heap_corrupt = false;
-	for (const auto* stage: stages) {
-		if (stage == nullptr) {
-			continue;
-		}
-		for (const auto bad: kDriverHeapCorruptShaders) {
-			if (stage->info.shader_hash == bad) {
-				driver_heap_corrupt = true;
-				break;
-			}
-		}
-		if (driver_heap_corrupt) {
-			break;
-		}
-	}
+	// Pipelines with these shaders are known to corrupt the driver heap; skip the
+	// driver call entirely and drop the pipeline through the failure path below.
+	const bool driver_heap_corrupt = std::ranges::any_of(
+	    stages, [](const ShaderModule* stage) {
+		    return stage != nullptr && DriverHeapCorruptShader(stage->info.shader_hash);
+	    });
 	vk::Result result = vk::Result::eSuccess;
 	if (driver_heap_corrupt) {
 		result = vk::Result::eErrorUnknown;

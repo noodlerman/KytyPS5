@@ -4140,6 +4140,12 @@ void PipelineCache::BuildManifestModule(uint32_t index, std::span<const uint32_t
 		finish(nullptr, false);
 		return;
 	}
+	if (DriverHeapCorruptShader(key.hash)) {
+		// The driver corrupts its heap compiling this shader (vulkanCommon.cpp): drop
+		// the record without translating or touching the driver.
+		finish(nullptr, false);
+		return;
+	}
 	LockPrograms();
 	compiled = FindCompiledModule(key, specialization, record.push_data_cursor);
 	UnlockPrograms();
@@ -4188,7 +4194,7 @@ void PipelineCache::BuildManifestModule(uint32_t index, std::span<const uint32_t
 		finish(compiled, false);
 		return;
 	}
-	if (!module) {
+	if (!module || module->module == nullptr) {
 		finish(nullptr, false);
 		return;
 	}
