@@ -310,6 +310,15 @@ bool GraphicContext::CreateImage(const vk::ImageCreateInfo& image_info, VulkanIm
 		if (result != vk::Result::eSuccess) {
 			image.image = native_image;
 			LogMemoryBudget();
+			LOGF("vmaCreateImage failed: %s (%d) extent=%ux%ux%u format=%d type=%d usage=0x%x"
+			     " flags=0x%x layers=%u mips=%u samples=%u\n",
+			     vk::to_string(result).c_str(), static_cast<int>(result),
+			     image_info.extent.width, image_info.extent.height, image_info.extent.depth,
+			     static_cast<int>(image_info.format), static_cast<int>(image_info.imageType),
+			     static_cast<vk::ImageUsageFlags::MaskType>(image_info.usage),
+			     static_cast<vk::ImageCreateFlags::MaskType>(image_info.flags),
+			     image_info.arrayLayers, image_info.mipLevels,
+			     static_cast<uint32_t>(image_info.samples));
 			return false;
 		}
 	}
