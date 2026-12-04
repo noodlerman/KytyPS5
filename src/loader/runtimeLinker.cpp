@@ -821,6 +821,38 @@ static bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exc
 				report += "\n";
 			}
 		}
+		// Dump the faulting guest image: the decrypted module exists only in this process,
+		// and the raw bytes let the crash be disassembled offline afterwards.
+		if (auto* linker = Common::Singleton<RuntimeLinker>::Instance()) {
+			if (const auto* program = linker->FindProgramByAddr(info->exception_address);
+			    program != nullptr && program->base_vaddr != 0 && program->mapped_size != 0) {
+				const auto name =
+				    Common::FilenameWithoutDirectory(Common::PathToGenericString(program->file_name));
+				const auto path = "dumps/" + name + ".guest.bin";
+				if (Common::File::CreateDirectories("dumps")) {
+					Common::File out;
+					if (out.Create(path)) {
+						const auto header = fmt::format("base=0x{:016x} size=0x{:x}\n",
+						                                program->base_vaddr, program->mapped_size);
+						out.Write(header.data(), static_cast<uint32_t>(header.size()));
+						constexpr uint64_t Page = 4096;
+						std::vector<uint8_t> page(Page);
+						for (uint64_t offset = 0; offset < program->mapped_size; offset += Page) {
+							const auto address = program->base_vaddr + offset;
+							const auto chunk   = std::min<uint64_t>(Page, program->mapped_size - offset);
+							std::memset(page.data(), 0, Page);
+							if (IsReadableRange(address, chunk)) {
+								std::memcpy(page.data(), reinterpret_cast<const void*>(address),
+								            static_cast<size_t>(chunk));
+							}
+							out.Write(page.data(), static_cast<uint32_t>(Page));
+						}
+						out.Close();
+						report += fmt::format(" dumped guest image to {}\n", path);
+					}
+				}
+			}
+		}
 		if (IsReadableRange(info->rsp, 32 * sizeof(uint64_t))) {
 			const auto* stack = reinterpret_cast<const uint64_t*>(info->rsp);
 			report += "stack:";
