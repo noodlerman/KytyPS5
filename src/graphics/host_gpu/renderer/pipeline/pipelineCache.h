@@ -619,6 +619,9 @@ private:
 	static constexpr uint32_t CompileWorkers = 6;
 	// Under the program lock: programs a worker is compiling, with their number of jobs.
 	std::unordered_map<ProgramKey, uint32_t, ProgramKeyHash> m_in_flight;
+	// Under the program lock: programs whose compile job threw (a translator or
+	// resource-tracking failure is deterministic); re-queueing them fails again every frame.
+	std::unordered_set<ProgramKey, ProgramKeyHash>          m_failed_jobs;
 	std::mutex                                               m_job_mutex;
 	std::condition_variable                                  m_job_available;
 	std::deque<std::unique_ptr<CompileJob>>                  m_jobs;

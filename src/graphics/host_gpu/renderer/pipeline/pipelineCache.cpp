@@ -2195,7 +2195,7 @@ void PipelineCache::QueueCompile(const ProgramKey& key, const ShaderParams& para
                                  const InputInfo&                                    input_info,
                                  uint32_t                                            push_data_cursor,
                                  const ShaderRecompiler::IR::ResourceSpecialization* specialization) {
-	if (m_in_flight.contains(key)) {
+	if (m_in_flight.contains(key) || m_failed_jobs.contains(key)) {
 		return;
 	}
 	auto job              = std::make_unique<CompileJob>();
@@ -2366,9 +2366,14 @@ void PipelineCache::CompileWorker() {
 				job->table->refusal = "compile failed";
 				job->table->done    = true;
 				job->table->waiting->store(true, std::memory_order_release);
-			} else if (const auto in_flight = m_in_flight.find(job->key);
-			           in_flight != m_in_flight.end() && --in_flight->second == 0) {
-				m_in_flight.erase(in_flight);
+			} else {
+				// The failure is deterministic: remember it so the next frame's resolution
+				// does not queue (and fail) the same compile again.
+				m_failed_jobs.insert(job->key);
+				if (const auto in_flight = m_in_flight.find(job->key);
+				    in_flight != m_in_flight.end() && --in_flight->second == 0) {
+					m_in_flight.erase(in_flight);
+				}
 			}
 			UnlockPrograms();
 		};
