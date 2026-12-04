@@ -853,6 +853,71 @@ static bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exc
 				}
 			}
 		}
+		// Guest imports are direct host-function pointers, so there is no dispatch point
+		// to record the last call from; the guest stack is the record. Scan it for
+		// pointers into executable segments (the rbp walk misses frames without
+		// frame pointers) and dump the readable range for offline analysis.
+		if (auto* linker = Common::Singleton<RuntimeLinker>::Instance(); linker != nullptr) {
+			const auto code_ranges = linker->GetCodeRanges();
+			const auto in_code = [&](uint64_t value) {
+				return std::ranges::any_of(code_ranges, [&](const auto& range) {
+					return value >= range.first && value < range.second;
+				});
+			};
+			std::string stack_name = "guest";
+			if (const auto* program = linker->FindProgramByAddr(info->exception_address);
+			    program != nullptr) {
+				stack_name = Common::FilenameWithoutDirectory(
+				    Common::PathToGenericString(program->file_name));
+			}
+			const auto stack_path = "dumps/" + stack_name + ".stack.bin";
+			Common::File stack_out;
+			const bool have_stack = Common::File::CreateDirectories("dumps") &&
+			                        stack_out.Create(stack_path);
+			if (have_stack) {
+				const auto header = fmt::format("rsp=0x{:016x}\n", info->rsp);
+				stack_out.Write(header.data(), static_cast<uint32_t>(header.size()));
+			}
+			constexpr uint64_t ScanSize = 1024 * 1024;
+			constexpr uint64_t Page     = 4096;
+			std::vector<uint8_t>  page(Page);
+			uint32_t              printed = 0;
+			for (uint64_t offset = 0; offset < ScanSize; offset += Page) {
+				const auto address  = info->rsp + offset;
+				const bool readable = IsReadableRange(address, Page);
+				std::memset(page.data(), 0, Page);
+				if (readable) {
+					std::memcpy(page.data(), reinterpret_cast<const void*>(address), Page);
+				}
+				if (have_stack) {
+					stack_out.Write(page.data(), static_cast<uint32_t>(Page));
+				}
+				if (!readable) {
+					continue;
+				}
+				for (uint32_t i = 0; i < Page / sizeof(uint64_t); i++) {
+					uint64_t value = 0;
+					std::memcpy(&value, page.data() + i * sizeof(uint64_t), sizeof(value));
+					if (printed >= 96 || !in_code(value)) {
+						continue;
+					}
+					const auto* program = linker->FindProgramByAddr(value);
+					report += fmt::format(" [stk+0x{:05x}] {:016x}", offset + i * sizeof(uint64_t),
+					                      value);
+					if (program != nullptr) {
+						report += fmt::format(" ({}+0x{:x})",
+						                      program->file_name.filename().string(),
+						                      value - program->base_vaddr);
+					}
+					report += "\n";
+					printed++;
+				}
+			}
+			if (have_stack) {
+				stack_out.Close();
+				report += fmt::format(" dumped guest stack to {}\n", stack_path);
+			}
+		}
 		if (IsReadableRange(info->rsp, 32 * sizeof(uint64_t))) {
 			const auto* stack = reinterpret_cast<const uint64_t*>(info->rsp);
 			report += "stack:";
