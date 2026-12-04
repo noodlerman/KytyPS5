@@ -56,6 +56,10 @@ struct GraphicContext {
 	uint32_t                           min_subgroup_size                     = 0;
 	uint32_t                           max_subgroup_size                     = 0;
 	uint32_t                           max_push_descriptors                  = 0;
+	// VkPhysicalDeviceVulkan11Properties::maxMemoryAllocationSize: the largest single
+	// vkAllocateMemory the driver accepts. VMA allocates one vk::Buffer's memory in a
+	// single block, so no buffer may exceed it.
+	uint64_t                           max_memory_allocation_size            = 0;
 	uint32_t                           device_clock_period_ps                = 0;
 	vk::DescriptorSetLayout            image_heap_layout                     = nullptr;
 	Common::Mutex                      queue_mutex;

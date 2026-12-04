@@ -119,11 +119,19 @@ void BufferCache::ChangeRegister(BufferId id) {
 	PageTable::PageRange pages {};
 	EXIT_IF(!(GuestRange {buffer.CpuAddress(), buffer.Size()}.Valid()) ||
 	        !PageTable::TryGetPageRange(buffer.CpuAddress(), buffer.Size(), pages));
+	// Pages an unmerged oversized request took for a newer buffer: their BDA entries belong
+	// to the new owner and must be rewritten after the bulk clear below.
+	std::vector<std::pair<size_t, BufferId>> taken;
 	for (size_t page = pages.first; page < pages.last_exclusive; ++page) {
 		if constexpr (insert) {
 			m_page_table[page] = id;
 		} else {
-			m_page_table[page] = {};
+			const auto* owner = m_page_table.Find(page);
+			if (owner != nullptr && *owner == id) {
+				m_page_table[page] = {};
+			} else if (owner != nullptr && *owner) {
+				taken.emplace_back(page, *owner);
+			}
 		}
 	}
 	// Region requests prove their state against the registration epoch of their own region: only the requests of the regions
@@ -167,6 +175,14 @@ void BufferCache::ChangeRegister(BufferId id) {
 		m_lru_cache.Free(buffer.lru_id);
 		m_bda_pagetable_buffer.Fill(table_offset,
 		                            size_pages * sizeof(vk::DeviceAddress), 0);
+		for (const auto& [page, owner_id]: taken) {
+			const auto& owner_buffer = m_slot_buffers[owner_id];
+			const auto  device       = owner_buffer.BufferDeviceAddress() +
+			                    ((uint64_t {page} << CACHING_PAGEBITS) - owner_buffer.CpuAddress());
+			WriteDataBuffer(m_bda_pagetable_buffer,
+			                table_offset + (page - pages.first) * sizeof(vk::DeviceAddress),
+			                &device, sizeof(device));
+		}
 		buffer.is_deleted = true;
 	}
 }
@@ -205,8 +221,15 @@ void BufferCache::CollectDownloadCopies(const Buffer& buffer, uint64_t vaddr, ui
                                         std::vector<vk::BufferCopy>& copies,
                                         uint64_t&                    total_size) {
 	const auto buffer_address = buffer.CpuAddress();
+	// Only the part of the request this buffer covers can be downloaded from it: a request
+	// larger than one buffer's allocation limit is cached piecewise.
+	const auto first = std::max(vaddr, buffer_address);
+	const auto last  = std::min(vaddr + size, buffer_address + buffer.Size());
+	if (first >= last) {
+		return;
+	}
 	m_memory_tracker.ForEachDownloadRange<false>(
-	    vaddr, size, [&](uint64_t address, uint64_t bytes) noexcept {
+	    first, last - first, [&](uint64_t address, uint64_t bytes) noexcept {
 		    m_memory_tracker.ValidateGpuDirtyPages(m_gpu_modified_ranges, address, bytes,
 		                                           "buffer download");
 		    m_gpu_modified_ranges.ForEachInRange(address, bytes, [&](uint64_t start, uint64_t end) {
@@ -1175,6 +1198,26 @@ uint64_t BufferCache::ReadAheadSize(const Buffer& buffer, uint64_t vaddr, uint64
 	return end > faulting_end ? end - vaddr : size;
 }
 
+namespace {
+// vkAllocateMemory rejects a single allocation larger than maxMemoryAllocationSize, and VMA
+// allocates one vk::Buffer's memory in a single block, so no buffer may exceed it. The margin
+// covers the block alignment VMA adds on top of the buffer's own size. A limit of 0 (the
+// property was not queried) keeps the previous behaviour.
+uint64_t BufferAllocationLimit(uint64_t max_memory_allocation_size) {
+	constexpr uint64_t Margin = uint64_t {16} * 1024 * 1024;
+	if (max_memory_allocation_size == 0) {
+		return UINT64_MAX;
+	}
+	const auto limit = max_memory_allocation_size > Margin ? max_memory_allocation_size - Margin
+	                                                       : max_memory_allocation_size;
+	return std::max(limit, uint64_t {1} << 20);
+}
+} // namespace
+
+uint64_t BufferCache::AllocationLimit() const {
+	return BufferAllocationLimit(m_graphics.max_memory_allocation_size);
+}
+
 BufferId BufferCache::FindBuffer(uint64_t vaddr, uint64_t size) {
 	if (vaddr == 0) {
 		return NULL_BUFFER_ID;
@@ -1194,8 +1237,16 @@ BufferId BufferCache::FindBuffer(uint64_t vaddr, uint64_t size) {
 		if (buffer.IsInBounds(vaddr, size)) {
 			return *owner;
 		}
+		if (size > BufferAllocationLimit(m_graphics.max_memory_allocation_size)) {
+			// Too large for one vk::Buffer: the range is (or will be) covered piecewise,
+			// so no single buffer can answer this request.
+			return NULL_BUFFER_ID;
+		}
 	}
-	return CreateBuffer(vaddr, size);
+	const auto id = CreateBuffer(vaddr, size);
+	// A request that spans several of the pieces CreateBuffer made has no one buffer
+	// that covers it.
+	return m_slot_buffers[id].IsInBounds(vaddr, size) ? id : NULL_BUFFER_ID;
 }
 
 void BufferCache::CacheFaultedMemory(uint64_t vaddr, uint64_t size) {
@@ -1286,6 +1337,69 @@ BufferId BufferCache::CreateBuffer(uint64_t vaddr, uint64_t size) {
 	vaddr = Common::AlignDown(vaddr, CACHING_PAGESIZE);
 	size               = end - vaddr;
 	const auto overlap = ResolveOverlaps(vaddr, size);
+	const auto limit   = BufferAllocationLimit(m_graphics.max_memory_allocation_size);
+
+	if (overlap.end - overlap.begin > limit) {
+		// The merged span exceeds what one vk::Buffer can be (VMA cannot split a single
+		// buffer's allocation): cover the request with several buffers instead. Old
+		// buffers the request covers whole are folded into the piece that holds them;
+		// ones it only partly overlaps keep their own buffer — the page table routes
+		// each page to its newest owner.
+		Common::HackNotice::Report("oversized buffer request split into pieces",
+		                           "BufferCache::CreateBuffer", 0, vaddr,
+		                           fmt::format("size=0x{:x} merged=0x{:x} limit=0x{:x}", size,
+		                                       overlap.end - overlap.begin, limit));
+		std::vector<BufferId> pieces;
+		for (uint64_t piece = vaddr; piece < end; piece += limit) {
+			const auto piece_end = std::min(piece + limit, end);
+			pieces.push_back(m_slot_buffers.insert(
+			    m_graphics, m_scheduler, MemoryUsage::DeviceLocal, piece,
+			    AllFlags | vk::BufferUsageFlagBits::eShaderDeviceAddress, piece_end - piece));
+		}
+		std::vector<BufferId> old_ids;
+		auto                it = m_buffers.lower_bound(vaddr);
+		if (it != m_buffers.begin()) {
+			const auto previous = std::prev(it);
+			const auto& buffer  = m_slot_buffers[previous->second];
+			if (buffer.CpuAddress() + buffer.Size() > vaddr) {
+				old_ids.push_back(previous->second);
+			}
+		}
+		for (; it != m_buffers.end() && it->first < end; ++it) {
+			old_ids.push_back(it->second);
+		}
+		for (const auto old_id : old_ids) {
+			const auto& old = m_slot_buffers[old_id];
+			const auto  ob  = old.CpuAddress();
+			const auto  oe  = ob + old.Size();
+			if (ob < vaddr || oe > end) {
+				continue;
+			}
+			for (const auto piece_id : pieces) {
+				auto&      piece = m_slot_buffers[piece_id];
+				const auto pb    = piece.CpuAddress();
+				const auto pe    = pb + piece.Size();
+				const auto s     = std::max(ob, pb);
+				const auto e     = std::min(oe, pe);
+				if (s >= e) {
+					continue;
+				}
+				piece.device_address_pinned |= old.device_address_pinned;
+				piece.IncreaseStreamScore(old.StreamScore() + 1);
+				piece.CopyFrom(m_scheduler.Current(), old, s - ob, s - pb, e - s);
+				NoteWrite(s, e - s);
+			}
+			DeleteBuffer(old_id);
+		}
+		for (const auto piece_id : pieces) {
+			auto& piece = m_slot_buffers[piece_id];
+			SetVulkanObjectNameF(m_graphics.device, piece.Handle(),
+			                     "Kyty.GameBuffer[guest=0x{:016x} size=0x{:x}]", piece.CpuAddress(),
+			                     piece.Size());
+			Register(piece_id);
+		}
+		return pieces.front();
+	}
 
 	const auto id = m_slot_buffers.insert(
 	    m_graphics, m_scheduler, MemoryUsage::DeviceLocal, overlap.begin,
@@ -1327,14 +1441,20 @@ bool BufferCache::SynchronizeBuffer(Buffer& buffer, uint64_t vaddr, uint64_t siz
 	uint64_t                    total_size = 0;
 	vk::Buffer                  source;
 	const MemoryTracker::UploadScope upload_scope; // (UploadCopies takes the pages' protections)
-	m_memory_tracker.ForEachUploadRange(
-	    vaddr, size, is_written,
-	    [&](uint64_t address, uint64_t bytes) noexcept {
-		    copies.emplace_back(total_size, buffer.Offset(address), bytes);
-		    total_size += bytes;
-		    NoteUpload(address, bytes);
-	    },
-	    [&]() noexcept { source = UploadCopies(buffer, copies, total_size); }, m_device_sync_pass);
+	// Only the part of the request this buffer covers can be uploaded into it: a request
+	// larger than one buffer's allocation limit is cached piecewise.
+	const auto first = std::max(vaddr, buffer.CpuAddress());
+	const auto last  = std::min(vaddr + size, buffer.CpuAddress() + buffer.Size());
+	if (first < last) {
+		m_memory_tracker.ForEachUploadRange(
+		    first, last - first, is_written,
+		    [&](uint64_t address, uint64_t bytes) noexcept {
+			    copies.emplace_back(total_size, buffer.Offset(address), bytes);
+			    total_size += bytes;
+			    NoteUpload(address, bytes);
+		    },
+		    [&]() noexcept { source = UploadCopies(buffer, copies, total_size); }, m_device_sync_pass);
+	}
 	RecordBufferUpload(buffer, copies, source);
 	if (is_texel_buffer && !is_written && !NoImageStartsAt(vaddr)) {
 		return SynchronizeBufferFromImage(buffer, vaddr, size);
@@ -1389,10 +1509,17 @@ void BufferCache::SynchronizeBuffers(std::span<Buffer* const>                   
 	m_memory_tracker.ForEachUploadRanges(
 	    ranges,
 	    [&](size_t index, uint64_t address, uint64_t bytes) noexcept {
-		    m_span_copies[index].emplace_back(m_span_sizes[index], buffers[index]->Offset(address),
-		                                      bytes);
-		    m_span_sizes[index] += bytes;
-		    NoteUpload(address, bytes);
+		    // Only the part of the range this buffer covers can be uploaded into it.
+		    auto&      target = *buffers[index];
+		    const auto first  = std::max(address, target.CpuAddress());
+		    const auto last   = std::min(address + bytes, target.CpuAddress() + target.Size());
+		    if (first >= last) {
+			    return;
+		    }
+		    m_span_copies[index].emplace_back(m_span_sizes[index], target.Offset(first),
+		                                      last - first);
+		    m_span_sizes[index] += last - first;
+		    NoteUpload(first, last - first);
 	    },
 	    [&]() noexcept {
 		    for (size_t index = 0; index < buffers.size(); index++) {
@@ -1666,6 +1793,11 @@ std::pair<Buffer*, uint64_t> BufferCache::ObtainBuffer(uint64_t vaddr, uint64_t 
 	if (IsBufferInvalid(id) || !m_slot_buffers[id].IsInBounds(vaddr, size)) {
 		id = FindBuffer(vaddr, size);
 	}
+	if (!m_slot_buffers[id].IsInBounds(vaddr, size)) {
+		// No single buffer covers the request (it exceeds the driver allocation limit and
+		// is cached piecewise): bind the null buffer; accesses read as zero.
+		return {&m_slot_buffers[NULL_BUFFER_ID], 0};
+	}
 	// Dispatches bind the same written ranges (tens of megabytes) again and again. While the
 	// range stays in the same buffer, none of its pages became CPU dirty and none stopped being
 	// GPU dirty since the last synchronization marked it written, there is nothing to upload and
@@ -1924,13 +2056,23 @@ void BufferCache::CopyBuffer(uint64_t dst_vaddr, uint64_t src_vaddr, uint64_t si
 	if (dst_memory) {
 		m_texture_cache.InvalidateMemoryFromGPU(dst_vaddr, size);
 	}
-	const auto src_id      = src_memory ? FindBuffer(src_vaddr, size) : BufferId {};
-	const auto dst_id      = dst_memory ? FindBuffer(dst_vaddr, size) : BufferId {};
-	auto [src, src_offset] = src_memory ? ObtainBuffer(src_vaddr, size, false, true, src_id)
-	                                    : std::pair {&m_gds_buffer, src_vaddr};
-	auto [dst, dst_offset] = dst_memory ? ObtainBuffer(dst_vaddr, size, true, true, dst_id)
-	                                    : std::pair {&m_gds_buffer, dst_vaddr};
-	dst->CopyFrom(command, *src, src_offset, dst_offset, size);
+	// A copy larger than one buffer's allocation limit is cached piecewise: copy it in
+	// pieces that each fit a single buffer.
+	for (uint64_t done = 0; done < size;) {
+		const auto chunk = std::min(size - done, AllocationLimit());
+		const auto src_id =
+		    src_memory ? FindBuffer(src_vaddr + done, chunk) : BufferId {};
+		const auto dst_id =
+		    dst_memory ? FindBuffer(dst_vaddr + done, chunk) : BufferId {};
+		auto [src, src_offset] =
+		    src_memory ? ObtainBuffer(src_vaddr + done, chunk, false, true, src_id)
+		               : std::pair {&m_gds_buffer, src_vaddr + done};
+		auto [dst, dst_offset] =
+		    dst_memory ? ObtainBuffer(dst_vaddr + done, chunk, true, true, dst_id)
+		               : std::pair {&m_gds_buffer, dst_vaddr + done};
+		dst->CopyFrom(command, *src, src_offset, dst_offset, chunk);
+		done += chunk;
+	}
 }
 
 void BufferCache::WriteTicks::Assign(uint64_t begin, uint64_t end, uint64_t tick) {

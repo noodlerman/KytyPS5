@@ -2587,6 +2587,9 @@ void RenderExecutor::FindBuffers(std::span<PreparedBindings* const> stages, bool
 			if (size >= (uint64_t {1} << 30u) || descriptor.NumRecords() == UINT32_MAX) {
 				size = Libs::LibKernel::Memory::ClampRangeSize(address, size);
 			}
+			// One vk::Buffer cannot exceed the driver's allocation limit; FindBuffer caches
+			// larger ranges piecewise, but a binding can only name one buffer.
+			size = std::min(size, cache.AllocationLimit());
 			// Without device-address reads, ObtainBuffer() finds the buffer when it needs one
 			// (draws stream most small buffers from CPU-dirty pages without it).
 			source = {address, size, find_buffers ? cache.FindBuffer(address, size) : NULL_BUFFER_ID};

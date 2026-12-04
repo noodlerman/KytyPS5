@@ -1250,6 +1250,13 @@ static void AcquireVertexBuffers(CommandBuffer& buffer, const ShaderVertexInputI
 		const auto size =
 		    Libs::LibKernel::Memory::ClampRangeSize(range.base_address, range.RequestedSize());
 		range.acquired_end = range.base_address + size;
+		if (size > cache.AllocationLimit()) {
+			// One vk::Buffer cannot cover the merged range: each input binds the piece
+			// that holds it (below).
+			range.buffer = nullptr;
+			range.offset = 0;
+			continue;
+		}
 		std::tie(range.buffer, range.offset) = cache.ObtainBuffer(range.base_address, size, false);
 	}
 
@@ -1277,6 +1284,20 @@ static void AcquireVertexBuffers(CommandBuffer& buffer, const ShaderVertexInputI
 			     vertex.addr);
 		}
 
+		if (range->buffer == nullptr) {
+			// The merged range exceeds one buffer's allocation limit: bind the piece
+			// that holds this input.
+			const auto span = cache.AllocationLimit();
+			const auto piece =
+			    range->base_address + ((vertex.addr - range->base_address) / span) * span;
+			const auto piece_end = std::min(piece + span, range->acquired_end);
+			auto [piece_buffer, piece_offset] =
+			    cache.ObtainBuffer(piece, piece_end - piece, false);
+			prepared.buffers[i] = piece_buffer->Handle();
+			prepared.offsets[i] = piece_offset + vertex.addr - piece;
+			prepared.sizes[i]   = std::min(size, piece_end - vertex.addr);
+			continue;
+		}
 		prepared.buffers[i] = range->buffer->Handle();
 		prepared.offsets[i] = range->offset + vertex.addr - range->base_address;
 		prepared.sizes[i]   = std::min(size, range->acquired_end - vertex.addr);

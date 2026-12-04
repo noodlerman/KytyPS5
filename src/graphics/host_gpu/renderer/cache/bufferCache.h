@@ -154,6 +154,9 @@ public:
 	                                  bool guest_fault = false);
 	[[nodiscard]] Buffer&  GetBuffer(BufferId id) { return m_slot_buffers[id]; }
 	[[nodiscard]] BufferId FindBuffer(uint64_t vaddr, uint64_t size);
+	// The largest size one vk::Buffer (and so one FindBuffer/ObtainBuffer answer) can cover:
+	// the driver's maxMemoryAllocationSize less a margin for VMA's block alignment.
+	[[nodiscard]] uint64_t AllocationLimit() const;
 	// Caches memory a shader reached through a device address the host did not know beforehand.
 	void CacheFaultedMemory(uint64_t vaddr, uint64_t size);
 	[[nodiscard]] std::pair<Buffer*, uint64_t> ObtainBuffer(uint64_t vaddr, uint64_t size,
