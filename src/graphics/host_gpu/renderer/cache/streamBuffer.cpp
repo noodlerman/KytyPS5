@@ -7,7 +7,9 @@
 #include "graphics/host_gpu/renderer/commandScheduler.h"
 
 #include <cstring>
+#include <fmt/format.h>
 #include <numeric>
+#include <string_view>
 #include <vk_mem_alloc.h>
 
 namespace Libs::Graphics {
@@ -41,6 +43,16 @@ constexpr vk::AccessFlags MEMORY_ACCESS =
 		case MemoryUsage::Download: return VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
 	}
 	return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+}
+
+[[nodiscard]] std::string_view UsageName(MemoryUsage usage) {
+	switch (usage) {
+		case MemoryUsage::DeviceLocal: return "device_local";
+		case MemoryUsage::Upload: return "upload";
+		case MemoryUsage::Download: return "download";
+		case MemoryUsage::Stream: return "stream";
+	}
+	return "unknown";
 }
 
 [[nodiscard]] bool AlignUp(uint64_t value, uint64_t alignment, uint64_t& result) {
@@ -96,6 +108,9 @@ Buffer::Buffer(GraphicContext& graphics, CommandScheduler& scheduler, MemoryUsag
 	EXIT_NOT_IMPLEMENTED(result != vk::Result::eSuccess);
 
 	m_buffer = native_buffer;
+	VmaTrackCreate(m_allocation, fmt::format("buffer.{}", UsageName(usage)),
+	               fmt::format("size=0x{:x} vaddr=0x{:x}", size, cpu_address),
+	               allocation_result.size);
 	if (with_bda) {
 		vk::BufferDeviceAddressInfo address_info {};
 		address_info.buffer = m_buffer;
@@ -114,6 +129,7 @@ Buffer::Buffer(GraphicContext& graphics, CommandScheduler& scheduler, MemoryUsag
 
 Buffer::~Buffer() {
 	if (m_buffer != nullptr) {
+		VmaTrackDestroy(m_allocation);
 		vmaDestroyBuffer(m_graphics->allocator, m_buffer, m_allocation);
 	}
 }

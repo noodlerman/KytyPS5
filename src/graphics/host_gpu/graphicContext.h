@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <vector>
 #include <vk_mem_alloc.h>
@@ -145,6 +146,12 @@ private:
 	                 std::pair<vk::Result, vk::ImageFormatProperties>>
 	    m_image_format_properties;
 };
+
+// Live VMA allocations by category, printed by LogMemoryBudget() when it runs. Every
+// vmaCreateBuffer/vmaCreateImage success must be paired with a track/destroy pair.
+void VmaTrackCreate(VmaAllocation allocation, std::string_view category, std::string_view detail,
+                    uint64_t bytes);
+void VmaTrackDestroy(VmaAllocation allocation);
 
 struct VulkanImageState {
 	vk::PipelineStageFlags2 pl_stage    = vk::PipelineStageFlagBits2::eAllCommands;

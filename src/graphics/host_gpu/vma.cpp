@@ -22,8 +22,14 @@
 #include <algorithm>
 #include <cinttypes>
 #include <condition_variable>
+#include <fmt/format.h>
+#include <functional>
+#include <map>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace Libs::Graphics {
@@ -47,6 +53,66 @@ constexpr uint64_t RecycledImageBytesMax = 256ull * 1024 * 1024;
 std::mutex                 g_recycled_mutex;
 std::vector<RecycledImage> g_recycled;
 uint64_t                   g_recycled_bytes = 0;
+
+// Live VMA allocations by category, for the breakdown LogMemoryBudget() prints when the
+// device heap fills. Allocation handles are stable keys; records die with their allocation.
+struct TrackedAllocation {
+	std::string category;
+	std::string detail;
+	uint64_t    bytes = 0;
+};
+
+std::mutex                                           g_tracked_mutex;
+std::unordered_map<VmaAllocation, TrackedAllocation> g_tracked;
+
+} // namespace
+
+void VmaTrackCreate(VmaAllocation allocation, std::string_view category, std::string_view detail,
+                    uint64_t bytes) {
+	if (allocation == nullptr) {
+		return;
+	}
+	std::lock_guard lock(g_tracked_mutex);
+	g_tracked[allocation] = {std::string(category), std::string(detail), bytes};
+}
+
+void VmaTrackDestroy(VmaAllocation allocation) {
+	if (allocation == nullptr) {
+		return;
+	}
+	std::lock_guard lock(g_tracked_mutex);
+	g_tracked.erase(allocation);
+}
+
+namespace {
+
+void LogVmaAllocationBreakdown() {
+	std::map<std::string, std::pair<uint64_t, uint32_t>> categories;
+	std::vector<std::pair<uint64_t, std::string>>        largest;
+	{
+		std::lock_guard lock(g_tracked_mutex);
+		largest.reserve(g_tracked.size());
+		for (const auto& [allocation, record]: g_tracked) {
+			auto& total       = categories[record.category];
+			total.first += record.bytes;
+			total.second++;
+			largest.emplace_back(record.bytes, record.detail);
+		}
+	}
+	std::vector<std::pair<std::string, std::pair<uint64_t, uint32_t>>> sorted(categories.begin(),
+	                                                                          categories.end());
+	std::ranges::sort(sorted, [](const auto& a, const auto& b) {
+		return a.second.first > b.second.first;
+	});
+	for (const auto& [category, total]: sorted) {
+		LOGF("VMA allocations %-18s %" PRIu64 " bytes in %u allocations\n", category.c_str(),
+		     total.first, total.second);
+	}
+	std::ranges::sort(largest, std::greater<>());
+	for (size_t i = 0; i < largest.size() && i < 10; i++) {
+		LOGF("VMA largest %" PRIu64 " bytes: %s\n", largest[i].first, largest[i].second.c_str());
+	}
+}
 
 bool Recyclable(const vk::ImageCreateInfo& create) {
 	return create.pNext == nullptr && create.tiling == vk::ImageTiling::eOptimal &&
@@ -116,6 +182,7 @@ private:
 			m_busy = true;
 			lock.unlock();
 			for (const auto& item: batch) {
+				VmaTrackDestroy(item.allocation);
 				vmaDestroyImage(item.allocator, item.image, item.allocation);
 			}
 			batch.clear();
@@ -143,6 +210,7 @@ void DestroyRecycledImages(VmaAllocator allocator) {
 	Graveyard().Flush();
 	std::lock_guard lock(g_recycled_mutex);
 	for (const auto& entry: g_recycled) {
+		VmaTrackDestroy(entry.allocation);
 		vmaDestroyImage(allocator, entry.image, entry.allocation);
 	}
 	g_recycled.clear();
@@ -203,6 +271,7 @@ void GraphicContext::LogMemoryBudget() const {
 		     static_cast<uint64_t>(budgets[i].statistics.allocationBytes),
 		     static_cast<uint64_t>(budgets[i].statistics.blockBytes));
 	}
+	LogVmaAllocationBreakdown();
 }
 
 uint64_t GraphicContext::GetDeviceMemoryUsage() const {
@@ -296,16 +365,17 @@ bool GraphicContext::CreateImage(const vk::ImageCreateInfo& image_info, VulkanIm
 			g_recycled.erase(found);
 		}
 	}
+	VmaAllocationInfo allocation_result {};
 	if (native_image == VK_NULL_HANDLE) {
 		auto result = static_cast<vk::Result>(vmaCreateImage(
 		    allocator, static_cast<const vk::ImageCreateInfo::NativeType*>(image_info), &alloc_info,
-		    &native_image, &image.allocation, nullptr));
+		    &native_image, &image.allocation, &allocation_result));
 		if (result != vk::Result::eSuccess) {
 			// Memory kept for reuse may be what the new image needs.
 			DestroyRecycledImages(allocator);
 			result = static_cast<vk::Result>(vmaCreateImage(
 			    allocator, static_cast<const vk::ImageCreateInfo::NativeType*>(image_info),
-			    &alloc_info, &native_image, &image.allocation, nullptr));
+			    &alloc_info, &native_image, &image.allocation, &allocation_result));
 		}
 		if (result != vk::Result::eSuccess) {
 			image.image = native_image;
@@ -321,6 +391,14 @@ bool GraphicContext::CreateImage(const vk::ImageCreateInfo& image_info, VulkanIm
 			     static_cast<uint32_t>(image_info.samples));
 			return false;
 		}
+		VmaTrackCreate(image.allocation, "image",
+		               fmt::format("{}x{}x{} fmt={} type={} usage=0x{:x} layers={} mips={}",
+		                           image_info.extent.width, image_info.extent.height,
+		                           image_info.extent.depth, static_cast<int>(image_info.format),
+		                           static_cast<int>(image_info.imageType),
+		                           static_cast<vk::ImageUsageFlags::MaskType>(image_info.usage),
+		                           image_info.arrayLayers, image_info.mipLevels),
+		               allocation_result.size);
 	}
 	image.image = native_image;
 
