@@ -345,12 +345,13 @@ public:
 			range_values.push_back(value);
 			return value;
 		};
-		const auto contains = [&](const auto& self, uint32_t node) -> uint32_t {
+		const auto contains = [&](const auto& self, uint32_t node, uint32_t depth) -> uint32_t {
+			if (depth >= 2048u) return 0u;
 			if (std::ranges::find(range_values, node) != range_values.end()) return 1u;
 			const auto entry = m_nodes[node];
 			if (entry.variable == UINT32_MAX) return 0u;
-			return Select(NodeFor(entry.variable, 0u, 1u), self(self, entry.high),
-			              self(self, entry.low));
+			return Select(NodeFor(entry.variable, 0u, 1u), self(self, entry.high, depth + 1u),
+			              self(self, entry.low, depth + 1u));
 		};
 		const auto state = [&](bool in_body) {
 			m_values[1].clear();
@@ -370,7 +371,7 @@ public:
 			const auto initial = mask.Arg(arm).Resolve();
 			if (initial.IsImmediate() && initial.GetType() == Type::U1 && initial.U1()) continue;
 			state(true);
-			const auto retained = contains(contains, Evaluate(carried.Arg(arm), true));
+			const auto retained = contains(contains, Evaluate(carried.Arg(arm), true), 0u);
 			if (Select(Evaluate(mask.Arg(arm), true), 1u, retained) != 1u) return false;
 		}
 		for (uint32_t arm = 0; arm < selected.NumArgs(); ++arm) {
@@ -380,7 +381,7 @@ public:
 			auto allowed = Evaluate(exit_conditions[arm].first, true);
 			if (!exit_conditions[arm].second) allowed = Select(allowed, 0u, 1u);
 			allowed = Select(allowed, Evaluate(active, true), 0u);
-			if (Select(allowed, contains(contains, value), 1u) != 1u) return false;
+			if (Select(allowed, contains(contains, value, 0u), 1u) != 1u) return false;
 		}
 		return true;
 	}
@@ -449,8 +450,12 @@ private:
 		return result;
 	}
 
-	uint32_t Evaluate(Value value, bool current) {
+	uint32_t Evaluate(Value value, bool current, uint32_t depth = 0u) {
 		value = value.Resolve();
+		// The SSA value graphs of large shaders are deeper than any reasonable call
+		// stack; past the bound the value is treated as an unknown free variable,
+		// which makes the enclosing proof fail and the plan fall back.
+		if (depth >= 2048u) return Unknown(value.GetType());
 		if (value.IsImmediate()) {
 			if (value.GetType() == Type::U1) return value.U1() ? 1u : 0u;
 			for (const auto& [literal, node]: m_literals) {
@@ -469,16 +474,16 @@ private:
 		}
 		const auto cached = values.emplace(inst, UINT32_MAX).first;
 		auto result = UINT32_MAX;
-		const auto arg = [&](uint32_t index) { return Evaluate(inst->Arg(index), current); };
+		const auto arg = [&](uint32_t index) { return Evaluate(inst->Arg(index), current, depth + 1u); };
 		switch (inst->GetOpcode()) {
 			case ValueOpcode::Phi: {
 				const auto invariant = ResolveInvariantPhi(m_program, value);
 				if (!invariant.IsEmpty()) {
-					result = Evaluate(invariant, current);
+					result = Evaluate(invariant, current, depth + 1u);
 				} else if (inst->Parent() == m_induction.Parent()) {
 					if (current) {
 						for (uint32_t i = 0; i < inst->NumArgs(); ++i) {
-							if (inst->PhiBlock(i) == m_incoming) result = Evaluate(inst->Arg(i), false);
+							if (inst->PhiBlock(i) == m_incoming) result = Evaluate(inst->Arg(i), false, depth + 1u);
 						}
 					}
 				} else if (inst->NumArgs() != 0u) {
