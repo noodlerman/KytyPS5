@@ -337,6 +337,11 @@ void RecordAheadLoads(void* userdata, std::span<const uint64_t> loads) {
 	static_cast<GuestReadLog*>(userdata)->RecordLoads(loads);
 }
 
+// Nesting depth of the program lock on this thread. ProgramLockGuard and
+// LockPrograms/UnlockPrograms keep it so code that must run under the lock (QueueCompile's
+// in-flight check and increment) can take it only when the caller does not already hold it.
+thread_local uint32_t t_program_lock_depth = 0;
+
 class ProgramLockGuard {
 public:
 	// Takes the lock only when `take`.
@@ -347,9 +352,13 @@ public:
 				Common::SpinPause();
 			}
 		}
+		++t_program_lock_depth;
 	}
 	~ProgramLockGuard() {
-		if (m_flag != nullptr) m_flag->clear(std::memory_order_release);
+		if (m_flag != nullptr) {
+			--t_program_lock_depth;
+			m_flag->clear(std::memory_order_release);
+		}
 	}
 	ProgramLockGuard(const ProgramLockGuard&)            = delete;
 	ProgramLockGuard& operator=(const ProgramLockGuard&) = delete;
@@ -2184,9 +2193,11 @@ void PipelineCache::LockPrograms() {
 			Common::SpinPause();
 		}
 	}
+	++t_program_lock_depth;
 }
 
 void PipelineCache::UnlockPrograms() {
+	--t_program_lock_depth;
 	m_program_lock.clear(std::memory_order_release);
 }
 
@@ -2195,6 +2206,10 @@ void PipelineCache::QueueCompile(const ProgramKey& key, const ShaderParams& para
                                  const InputInfo&                                    input_info,
                                  uint32_t                                            push_data_cursor,
                                  const ShaderRecompiler::IR::ResourceSpecialization* specialization) {
+	// Ahead threads reach here without the program lock; the in-flight check and the
+	// increment must be atomic with the worker's bookkeeping or two threads queue the
+	// same job and it fails (and logs) twice.
+	const ProgramLockGuard lock(m_program_lock, t_program_lock_depth == 0);
 	if (m_in_flight.contains(key) || m_failed_jobs.contains(key)) {
 		return;
 	}

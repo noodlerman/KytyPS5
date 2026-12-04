@@ -817,6 +817,58 @@ private:
 		std::abort();
 	}
 
+	// A buffer access the tracker cannot plan used to fail the whole module, and every
+	// specialization of it failed again. Stub the access instead: loads and atomics
+	// produce zero, stores become no-ops, so the shader compiles and the draw or
+	// dispatch runs with the access skipped. Returns false for a result type no zero
+	// can be built for, where the caller still fails.
+	bool StubUnplannableAccess(Inst& inst) {
+		const auto flags  = inst.Flags<MemoryFlags>();
+		const auto opcode = inst.GetOpcode();
+		const auto type   = inst.GetType();
+		Value       zero;
+		switch (type) {
+			case Type::Void: break;
+			case Type::U32: zero = Value(uint32_t {0}); break;
+			case Type::U64: zero = Value(uint64_t {0}); break;
+			case Type::U32x2:
+			case Type::U32x3:
+			case Type::U32x4: {
+				auto* block = inst.Parent();
+				if (block == nullptr) {
+					return false;
+				}
+				const auto where = std::ranges::find_if(block->Instructions(),
+				                                      [&](const Inst& candidate) {
+					                                      return &candidate == &inst;
+				                                      });
+				if (where == block->Instructions().end()) {
+					return false;
+				}
+				const Value z = Value(uint32_t {0});
+				const auto inserted =
+				    type == Type::U32x2
+				        ? block->PrependNewInst(where, ValueOpcode::CompositeConstructU32x2, {z, z})
+				    : type == Type::U32x3
+				        ? block->PrependNewInst(where, ValueOpcode::CompositeConstructU32x3, {z, z, z})
+				        : block->PrependNewInst(where, ValueOpcode::CompositeConstructU32x4,
+				                             {z, z, z, z});
+				zero = Value(&*inserted);
+				break;
+			}
+			default: return false;
+		}
+		if (zero.IsEmpty()) {
+			inst.Invalidate();
+		} else {
+			inst.ReplaceUsesWith(zero, false);
+		}
+		Common::HackNotice::Report("unplannable buffer access stubbed to zero",
+		                           "ResourceTracking::Collect", m_program.shader_hash, flags.pc,
+		                           ValueOpcodeName(opcode));
+		return true;
+	}
+
 	// follow_copies: a reaching S_MOV_B32/S_MOV_B64 from another SGPR continues the search at
 	// its source register (inlined calls pass their arguments in copies), and a V_READLANE_B32 of
 	// a spilled lane at the SGPR the V_WRITELANE_B32 of that lane stored.
@@ -5880,10 +5932,13 @@ private:
 				} else if (memory.kind != (op == ValueOpcode::ReadConstBuffer ? ResourceKind::ScalarBuffer
 				                                                               : ResourceKind::Buffer) ||
 				           !memory.SupportsIndirectBufferLoad(op)) {
-					Fail(flags.pc,
-					     "buffer descriptor is not a valid runtime value; GPU-selected access "
-					     "requires a scalar, raw 8/16-bit, raw DWORD x1/x2/x3/x4, or 32-bit formatted load, "
-					     "or a raw DWORD store or 32-bit integer atomic from a user-data base");
+					if (!StubUnplannableAccess(inst)) {
+						Fail(flags.pc,
+						     "buffer descriptor is not a valid runtime value; GPU-selected access "
+						     "requires a scalar, raw 8/16-bit, raw DWORD x1/x2/x3/x4, or 32-bit formatted load, "
+						     "or a raw DWORD store or 32-bit integer atomic from a user-data base");
+					}
+					return;
 				}
 				m_program.memory_info[flags.index].kind = ResourceKind::IndirectBuffer;
 				m_dma_tracked                           = true;
