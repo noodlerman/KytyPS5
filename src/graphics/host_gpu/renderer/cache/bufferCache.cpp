@@ -27,6 +27,7 @@
 #include <cinttypes>
 #include <cstdlib>
 #include <cstring>
+#include <fmt/format.h>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -1179,7 +1180,13 @@ BufferId BufferCache::FindBuffer(uint64_t vaddr, uint64_t size) {
 		return NULL_BUFFER_ID;
 	}
 	if (!GuestRange {vaddr, size}.Valid()) {
-		EXIT("BufferCache: invalid buffer discovery request\n");
+		// A discovery request for memory no guest range covers (a null size or an
+		// address outside both guest windows) has no buffer: answer with the reserved
+		// null buffer, like the vaddr == 0 case, instead of stopping the game.
+		Common::HackNotice::Report("invalid buffer discovery request ignored",
+		                           "BufferCache::FindBuffer", 0, vaddr,
+		                           fmt::format("size=0x{:x}", size));
+		return NULL_BUFFER_ID;
 	}
 	const auto* owner = m_page_table.Find(vaddr >> PageTable::kPageBits);
 	if (owner != nullptr && *owner) {
