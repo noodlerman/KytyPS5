@@ -28,6 +28,7 @@
 #include "loader/demonsSoulsTouchGuard.h"
 #include "loader/demonsSoulsGpuPages.h"
 #include "loader/demonsSoulsIdle.h"
+#include "loader/gta6Watchdog.h"
 #include "loader/guestOodle.h"
 #include "loader/elf.h"
 #include "loader/gamePatch.h"
@@ -1563,6 +1564,7 @@ void RuntimeLinker::Execute(const std::filesystem::path& game_patch) {
 	DemonsSoulsSceneGuard::Install(m_programs.empty() ? nullptr : m_programs.front());
 	DemonsSoulsTouchGuard::Install(m_programs.empty() ? nullptr : m_programs.front());
 	DemonsSoulsLoaderGuard::Install(m_programs.empty() ? nullptr : m_programs.front());
+	Gta6Watchdog::Install(m_programs.empty() ? nullptr : m_programs.front());
 	CreateThreadTls();
 	Common::WriteFpEnv(Common::GuestFpEnv);
 	if (libc != nullptr && libc->dynamic_info->init_vaddr != 0) {
