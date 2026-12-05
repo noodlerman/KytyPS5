@@ -811,8 +811,10 @@ bool BufferCache::StartReadbackQueueRead(const Buffer& buffer, uint64_t vaddr, u
 	submit.pWaitDstStageMask  = &wait_stage;
 	submit.commandBufferCount = 1;
 	submit.pCommandBuffers    = &command;
-	if (m_graphics.readback_queue.submit(1, &submit, queue.fence) != vk::Result::eSuccess) {
-		EXIT("BufferCache: readback queue submission failed\n");
+	const auto submit_result = m_graphics.readback_queue.submit(1, &submit, queue.fence);
+	if (submit_result != vk::Result::eSuccess) {
+		EXIT("BufferCache: readback queue submission failed: %s\n",
+		     vk::to_string(submit_result).c_str());
 	}
 	read.slot           = slot;
 	read.buffer_address = buffer.CpuAddress();
@@ -2497,8 +2499,10 @@ bool BufferCache::DownloadOnReadbackQueue(Buffer& buffer, std::span<const vk::Bu
 	submit.pWaitDstStageMask  = &wait_stage;
 	submit.commandBufferCount = 1;
 	submit.pCommandBuffers    = &command;
-	if (m_graphics.readback_queue.submit(1, &submit, m_readback.fence) != vk::Result::eSuccess) {
-		EXIT("BufferCache: readback queue submission failed\n");
+	const auto submit_result = m_graphics.readback_queue.submit(1, &submit, m_readback.fence);
+	if (submit_result != vk::Result::eSuccess) {
+		EXIT("BufferCache: readback queue submission failed: %s\n",
+		     vk::to_string(submit_result).c_str());
 	}
 	for (;;) {
 		const auto status = device.getFenceStatus(m_readback.fence);
