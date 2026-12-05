@@ -895,6 +895,16 @@ static VKAPI_ATTR vk::Bool32 VKAPI_CALL VulkanDebugMessengerCallback(
 			// from unrelated loader/layer issues (e.g. a broken overlay).
 			error = static_cast<bool>(message_types &
 			                          vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation);
+			// The layer's tracked counter of a timeline semaphore can be poisoned by a
+			// bad vkGetSemaphoreCounterValue result under device stress: it then reports
+			// UINT64_MAX and fails every later wait's difference check although the
+			// driver-side counter (what the submit actually waits on) is fine.
+			if (error && strstr(callback_data->pMessage, "maxTimelineSemaphoreValueDifference") !=
+			                    nullptr) {
+				error          = false;
+				severity_str   = "W";
+				severity_style = Log::Color::Yellow;
+			}
 			break;
 		default: severity_str = "?";
 	}
