@@ -16,14 +16,17 @@
 namespace Loader::Gta6Watchdog {
 namespace {
 
-// GTA VI (PPSA38500). Its hang watchdog ends the process through stubs that store a signature
-// through a null pointer and return: mov dword ptr ds:0, 0x4d8bd421; ret. The emulator reports
-// the write as a guest fault and stops. Under the emulator a shader can wait a minute for the
-// driver to compile it (upstream KytyPS5 issue #2557), the flip-event queue times out, and the
-// watchdog fires although nothing is actually hung. Turning the stub into a plain return lets
-// the game carry on; the stall itself is already logged by the pipeline stall notices.
-constexpr std::string_view AbortStub = "c7 04 25 00 00 00 00 21 d4 8b 4d c3";
-constexpr size_t               StubSize = 12;
+// GTA VI (PPSA38500). Its hang watchdog and other fatal handlers end the process through
+// stubs that store through a null pointer: mov dword ptr ds:0, imm32; then ret or int. The
+// first signature seen was imm=0x4d8bd421 at eboot+0x8bd3a40; a second one stores 0 and
+// raises int 0x41. Nothing legitimate writes to absolute address 0, so every such store is a
+// deliberate crash. The emulator reports the write as a guest fault and stops. Under the
+// emulator a shader can wait a minute for the driver to compile it (upstream KytyPS5 issue
+// #2557), the flip-event queue times out, and the watchdog fires although nothing is actually
+// hung. Turning the store into a return lets the game carry on; the stall itself is already
+// logged by the pipeline stall notices.
+constexpr std::string_view AbortStub = "c7 04 25 00 00 00 00 ?? ?? ?? ??";
+constexpr size_t               StubSize = 11;
 
 // GTA VI.
 bool IsGta6() {
@@ -58,7 +61,7 @@ void Install(Program* program) {
 		return;
 	}
 	const GuestCode::Pattern stub(AbortStub);
-	const auto               sites = GuestCode::Find(*program, stub, 256);
+	const auto               sites   = GuestCode::Find(*program, stub, 4096);
 	size_t                   patched = 0;
 	uint64_t                 first   = 0;
 	for (const auto site: sites) {
