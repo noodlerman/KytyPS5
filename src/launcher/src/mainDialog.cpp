@@ -6,6 +6,7 @@
 #include "configurationListWidget.h"
 #include "controllerPreview.h"
 #include "gameContent.h"
+#include "launcherTheme.h"
 #include "pipelineSharing.h"
 #include "titleSound.h"
 #include "updateChecker.h"
@@ -26,9 +27,12 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
+#include <QNetworkInformation>
 #include <QSettings>
 #include <QStringList>
 #include <QStyleHints>
+#include <QTimer>
+#include <QTime>
 #include <QVariant>
 #include <QtCore>
 
@@ -90,11 +94,13 @@ private:
 	static void ApplyTheme(int theme) {
 		auto scheme = Qt::ColorScheme::Unknown;
 		switch (theme) {
-			case 1: scheme = Qt::ColorScheme::Dark; break;
+			case 1:
+			case 3: scheme = Qt::ColorScheme::Dark; break;
 			case 2: scheme = Qt::ColorScheme::Light; break;
 			default: break;
 		}
 		QApplication::styleHints()->setColorScheme(scheme);
+		LauncherTheme::SetPs5Style(theme == 3);
 	}
 
 	Ui::MainDialog* m_ui             = {nullptr};
@@ -180,6 +186,21 @@ void MainDialogPrivate::Setup(MainDialog* main_dialog) {
 		ApplyTheme(index);
 		m_ui->widget->WriteSettings();
 	});
+	// Status bar: clock and reachability, refreshed once a minute like the console UI.
+	auto update_status = [this]() {
+		const auto now = QDateTime::currentDateTime();
+		m_ui->clock_label->setText(now.toString(QStringLiteral("h:mm AP")));
+		m_ui->clock_label->setToolTip(now.toString(QStringLiteral("dddd, MMMM d, yyyy")));
+		const auto reachability = QNetworkInformation::instance()->reachability();
+		const bool online = reachability == QNetworkInformation::Reachability::Site ||
+		                    reachability == QNetworkInformation::Reachability::Online;
+		m_ui->network_label->setText(online ? tr("Connected") : tr("Offline"));
+	};
+	update_status();
+	auto* status_timer = new QTimer(main_dialog);
+	connect(status_timer, &QTimer::timeout, this, update_status);
+	status_timer->start(30000);
+
 	connect(main_dialog, &MainDialog::Resize, [this]() {
 		g_last_geometry = m_main_dialog->saveGeometry();
 		m_ui->widget->WriteSettings();
@@ -571,9 +592,9 @@ void MainDialogPrivate::ReadSettings(QSettings& s) {
 	g_last_geometry = s.value(SETTINGS_MAIN_LAST_GEOMETRY, g_last_geometry).toByteArray();
 	g_check_updates_on_startup = s.value(SETTINGS_CHECK_UPDATES, true).toBool();
 	g_close_terminal           = s.value(SETTINGS_CLOSE_TERMINAL, false).toBool();
-	g_theme                    = s.value(SETTINGS_THEME, 0).toInt();
-	if (g_theme < 0 || g_theme > 2) {
-		g_theme = 0;
+	g_theme                    = s.value(SETTINGS_THEME, 3).toInt();
+	if (g_theme < 0 || g_theme > 3) {
+		g_theme = 3;
 	}
 
 	s.endGroup();

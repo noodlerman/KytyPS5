@@ -13,5 +13,9 @@
  </qresource>
  <qresource prefix="/styles">
   <file alias="launcher.qss">styles/launcher.qss</file>
+  <file alias="ps5.qss">styles/ps5.qss</file>
+ </qresource>
+ <qresource prefix="/icons">
+  <file alias="check.png">icons/check.png</file>
  </qresource>
 </RCC>

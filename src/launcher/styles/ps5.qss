@@ -1,0 +1,165 @@
+/* PS5 system-ui theme: deep blue-black surfaces, white text, PS blue accent.
+   Applied on top of launcher.qss when the "PS5" theme is selected; the palette()
+   colors there resolve to the dark PS5 palette set in launcherTheme.cpp. */
+
+QLabel#avatar_label {
+    background: #2e6bff;
+    border-radius: 24px;
+    color: #ffffff;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+QLabel#title_label {
+    color: #f2f6fc;
+    font-size: 22px;
+    font-weight: 600;
+}
+
+QLabel#clock_label,
+QLabel#network_label {
+    color: #c9d4e6;
+    font-size: 14px;
+}
+
+QWidget#top_bar {
+    background: transparent;
+}
+
+QWidget#footer_bar {
+    background: transparent;
+    border-top: 1px solid #1c2434;
+}
+
+QLabel#label_settings_file,
+QLabel#label_Interpreter {
+    color: #5c6678;
+    font-size: 11px;
+}
+
+QLabel#label_Version {
+    color: #8b98ad;
+    font-size: 12px;
+}
+
+QCheckBox {
+    color: #c9d4e6;
+    spacing: 6px;
+}
+
+QCheckBox::indicator {
+    background: #10151f;
+    border: 1px solid #3a4a66;
+    border-radius: 4px;
+    height: 16px;
+    width: 16px;
+}
+
+QCheckBox::indicator:checked {
+    background: #2e6bff;
+    border-color: #2e6bff;
+    image: url(:/icons/check.png);
+}
+
+QCheckBox::indicator:hover {
+    border-color: #4a5f88;
+}
+
+QComboBox {
+    background: #10151f;
+    border: 1px solid #2a3650;
+    border-radius: 6px;
+    color: #e8eef8;
+    padding: 4px 10px;
+}
+
+QComboBox::drop-down {
+    border: 0;
+    width: 24px;
+}
+
+QComboBox QAbstractItemView {
+    background: #10151f;
+    border: 1px solid #2a3650;
+    color: #e8eef8;
+    selection-background-color: #2e6bff;
+    selection-color: #ffffff;
+}
+
+QSlider::groove:horizontal {
+    background: #26303f;
+    border-radius: 2px;
+    height: 4px;
+}
+
+QSlider::handle:horizontal {
+    background: #2e6bff;
+    border-radius: 7px;
+    height: 14px;
+    margin: -5px 0;
+    width: 14px;
+}
+
+QSlider::sub-page:horizontal {
+    background: #2e6bff;
+    border-radius: 2px;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    margin: 0;
+    width: 10px;
+}
+
+QScrollBar::handle:vertical {
+    background: #2a3650;
+    border-radius: 5px;
+    min-height: 30px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #3a4c74;
+}
+
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:vertical {
+    height: 0;
+}
+
+QScrollBar::add-page:vertical,
+QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 0;
+}
+
+QScrollBar::handle:horizontal {
+    background: #2a3650;
+    border-radius: 5px;
+    min-width: 30px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: #3a4c74;
+}
+
+QScrollBar::add-line:horizontal,
+QScrollBar::sub-line:horizontal {
+    width: 0;
+}
+
+QScrollBar::add-page:horizontal,
+QScrollBar::sub-page:horizontal {
+    background: transparent;
+}
+
+QToolTip {
+    background: #141a26;
+    border: 1px solid #2a3650;
+    color: #e8eef8;
+    padding: 4px;
+}
