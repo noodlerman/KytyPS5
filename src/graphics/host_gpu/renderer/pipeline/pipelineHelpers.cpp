@@ -768,18 +768,16 @@ void PipelineHelpers::LogProgress() const {
 	          m_impl->started, m_impl->helpers.size());
 }
 
-uint32_t PipelineHelperProcesses(const GraphicContext& graphics) {
+uint32_t PipelineHelperProcesses(const GraphicContext& /*graphics*/) {
 	if (const char* value = std::getenv("KYTY_PIPELINE_HELPERS"); value != nullptr) {
 		uint32_t   count  = 0;
 		const auto end    = value + std::strlen(value);
 		const auto parsed = std::from_chars(value, end, count);
 		return parsed.ec == std::errc {} && parsed.ptr == end ? count : 0u;
 	}
-	// Measured with NVIDIA's driver only.
-	constexpr uint32_t NvidiaVendor = 0x10deu;
-	if (graphics.GetPhysicalDeviceProperties().vendorID != NvidiaVendor) {
-		return 0;
-	}
+	// The count is processor-bound, not driver-bound: helpers ran on NVIDIA first, but amdvlk
+	// compiles the same pipelines in its own processes just the same (GTA VI needs them: its
+	// compute pipelines stall vkCreateGraphicsPipelines for tens of seconds otherwise).
 	DWORD_PTR process_mask = 0;
 	DWORD_PTR system_mask  = 0;
 	if (!::GetProcessAffinityMask(::GetCurrentProcess(), &process_mask, &system_mask)) {
