@@ -4913,6 +4913,29 @@ private:
 			                "lane-dependent bits were dropped",
 			                pc));
 		}
+		if (expected == ValueOpcode::GetSamplerResource && !ValidateSource(descriptor, bad_dword)) {
+			// S# words the walker cannot plan used to fail the whole module, and every
+			// specialization of it failed again. Sampler state is static per shader, so a
+			// word that is not a runtime value is a tracking gap, not dynamic state: drop
+			// the unplannable words to zero and let the shader compile with default state
+			// for those fields.
+			bool patched = false;
+			for (uint32_t i = 0; i < descriptor.dword_count; i++) {
+				if (descriptor.dwords[i].Resolve().GetType() != Type::U32 ||
+				    !ValidateRuntimeValue(m_program, descriptor.dwords[i])) {
+					descriptor.dwords[i] = Value(uint32_t {0});
+					patched               = true;
+				}
+			}
+			if (patched) {
+				Common::HackNotice::Report(
+				    "unplannable sampler words zeroed", "ResourceTracking::GetHandle",
+				    m_program.shader_hash, pc,
+				    fmt::format("pc=0x{:08x}: S# dwords the walker cannot plan were replaced with "
+				                "zero",
+				                pc));
+			}
+		}
 		if (!ValidateSource(descriptor, bad_dword)) {
 			if (expected == ValueOpcode::GetBufferResource &&
 			    std::all_of(descriptor.dwords.begin(), descriptor.dwords.begin() + width,
