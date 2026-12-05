@@ -8,6 +8,7 @@
 #include <deque>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Libs::Graphics {
@@ -69,6 +70,9 @@ private:
 	std::vector<vk::DescriptorPool>                    m_persistent_pools;
 	std::unordered_map<vk::DescriptorSetLayout, Batch> m_sets;
 	std::unordered_map<vk::DescriptorSetLayout, std::vector<vk::DescriptorPoolSize>> m_layout_sizes;
+	// Layouts whose dedicated pool the driver could not create: CommitPersistent fails fast
+	// for them instead of paying the fault again.
+	std::unordered_set<vk::DescriptorSetLayout> m_failed_persistent;
 };
 
 } // namespace Libs::Graphics

@@ -9,6 +9,11 @@
 #include <algorithm>
 #include <mutex>
 #include <string>
+#if defined(_WIN32)
+#include <excpt.h>
+#include <windows.h>
+#endif
+
 
 namespace Libs::Graphics {
 namespace {
@@ -35,6 +40,14 @@ vk::DescriptorPoolSize* FindSize(std::vector<vk::DescriptorPoolSize>& sizes,
 	return size == sizes.end() ? nullptr : &*size;
 }
 
+std::string CountsForLog(std::span<const vk::DescriptorPoolSize> sizes) {
+	std::string counts;
+	for (const auto& size: sizes) {
+		counts += " " + vk::to_string(size.type) + "=" + std::to_string(size.descriptorCount);
+	}
+	return counts;
+}
+
 // The default pool sizes, raised to hold a few sets of the layout. A binding already near a
 // default pool's size gets a pool for one set instead: bindless tables of ~262k images times
 // four is a ~1M-descriptor pool, which amdvlk fast-fails creating.
@@ -55,6 +68,52 @@ std::vector<vk::DescriptorPoolSize> LargePoolSizes(std::span<const vk::Descripto
 	}
 	return sizes;
 }
+
+// Adrenalin fast-fails (c0000409) inside descriptor pool creation/allocation for GTA VI's
+// bindless layouts. Guard the calls so the fault drops the persistent set instead of the
+// process; callers fall back to transient sets or skip the copy.
+#if defined(_WIN32)
+static int DescriptorHeapCrashFilter(EXCEPTION_POINTERS* info) {
+	const auto code = info->ExceptionRecord->ExceptionCode;
+	if (code != EXCEPTION_ACCESS_VIOLATION && code != STATUS_GUARD_PAGE_VIOLATION &&
+	    code != 0xC0000409) {
+		return EXCEPTION_CONTINUE_SEARCH;
+	}
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static vk::Result CreateDescriptorPoolImpl(vk::Device                          device,
+                                           const vk::DescriptorPoolCreateInfo* info,
+                                           vk::DescriptorPool*                 out) {
+	__try {
+		return device.createDescriptorPool(info, nullptr, out);
+	} __except (DescriptorHeapCrashFilter(GetExceptionInformation())) {
+		return vk::Result::eErrorUnknown;
+	}
+}
+
+static vk::Result AllocateDescriptorSetsImpl(vk::Device                          device,
+                                             const vk::DescriptorSetAllocateInfo* info,
+                                             vk::DescriptorSet*                   out) {
+	__try {
+		return device.allocateDescriptorSets(info, out);
+	} __except (DescriptorHeapCrashFilter(GetExceptionInformation())) {
+		return vk::Result::eErrorUnknown;
+	}
+}
+#else
+static vk::Result CreateDescriptorPoolImpl(vk::Device                          device,
+                                           const vk::DescriptorPoolCreateInfo* info,
+                                           vk::DescriptorPool*                 out) {
+	return device.createDescriptorPool(info, nullptr, out);
+}
+
+static vk::Result AllocateDescriptorSetsImpl(vk::Device                          device,
+                                             const vk::DescriptorSetAllocateInfo* info,
+                                             vk::DescriptorSet*                   out) {
+	return device.allocateDescriptorSets(info, out);
+}
+#endif
 
 } // namespace
 
@@ -144,26 +203,36 @@ vk::DescriptorSet DescriptorHeap::CommitPersistent(vk::DescriptorSetLayout layou
 		oversized = oversized || size.descriptorCount > 65536;
 	}
 	if (oversized) {
-		std::string counts;
-		for (const auto& size: sizes) {
-			counts += " " + vk::to_string(size.type) + "=" + std::to_string(size.descriptorCount);
-		}
-		LOGF("DescriptorHeap: persistent set%s\n", counts.c_str());
+		LOGF("DescriptorHeap: persistent set%s\n", CountsForLog(sizes).c_str());
+	}
+	if (m_failed_persistent.contains(layout)) {
+		return {};
 	}
 	vk::DescriptorPoolCreateInfo create {};
-	create.maxSets       = 1;
+	// descriptorCount is the pool's total, not per set: a larger maxSets only raises the cap on
+	// how many sets may be allocated, and amdvlk mishandles maxSets=1 pools of this size.
+	create.maxSets       = 8;
 	create.poolSizeCount = static_cast<uint32_t>(sizes.size());
 	create.pPoolSizes    = sizes.data();
 	vk::DescriptorPool pool;
-	EXIT_IF(m_graphics.device.createDescriptorPool(&create, nullptr, &pool) !=
-	        vk::Result::eSuccess);
+	if (CreateDescriptorPoolImpl(m_graphics.device, &create, &pool) != vk::Result::eSuccess) {
+		LOGF("DescriptorHeap: persistent pool creation failed for a layout needing%s\n",
+		     CountsForLog(sizes).c_str());
+		m_failed_persistent.insert(layout);
+		return {};
+	}
 	m_persistent_pools.push_back(pool);
 	vk::DescriptorSetAllocateInfo allocate {};
 	allocate.descriptorPool     = pool;
 	allocate.descriptorSetCount = 1;
 	allocate.pSetLayouts        = &layout;
 	vk::DescriptorSet set;
-	EXIT_IF(m_graphics.device.allocateDescriptorSets(&allocate, &set) != vk::Result::eSuccess);
+	if (AllocateDescriptorSetsImpl(m_graphics.device, &allocate, &set) != vk::Result::eSuccess) {
+		LOGF("DescriptorHeap: persistent set allocation failed for a layout needing%s\n",
+		     CountsForLog(sizes).c_str());
+		m_failed_persistent.insert(layout);
+		return {};
+	}
 	return set;
 }
 

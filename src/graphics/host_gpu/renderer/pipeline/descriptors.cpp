@@ -3003,8 +3003,12 @@ RenderExecutor::TableBindingState::RingSet* RenderExecutor::AcquireTableRingSet(
 	if (state.ring.size() >= MaxRingSets) {
 		return nullptr;
 	}
+	const auto set = m_context.GetDescriptorHeap().CommitPersistent(layout);
+	if (!set) {
+		return nullptr;
+	}
 	auto& entry  = state.ring.emplace_back();
-	entry.set    = m_context.GetDescriptorHeap().CommitPersistent(layout);
+	entry.set    = set;
 	entry.layout = layout;
 	// (Older than the log: its tables are copied.)
 	entry.version = 0;
@@ -3461,6 +3465,9 @@ void RenderExecutor::CommitBindings(CommandBuffer&                     buffer,
 				}
 				if (!state.slot_set) {
 					state.slot_set = heap.CommitPersistent(pipeline.descriptor_set_layout);
+					if (!state.slot_set) {
+						continue;
+					}
 				}
 				vk::CopyDescriptorSet copy {};
 				copy.srcSet          = set;
