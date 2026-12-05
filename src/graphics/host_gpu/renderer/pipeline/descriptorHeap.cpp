@@ -1,6 +1,7 @@
 #include "graphics/host_gpu/renderer/pipeline/descriptorHeap.h"
 
 #include "common/assert.h"
+#include "common/logging/log.h"
 #include "common/profiler.h"
 #include "graphics/host_gpu/graphicContext.h"
 #include "graphics/host_gpu/renderer/masterSemaphore.h"
@@ -34,12 +35,18 @@ vk::DescriptorPoolSize* FindSize(std::vector<vk::DescriptorPoolSize>& sizes,
 	return size == sizes.end() ? nullptr : &*size;
 }
 
-// The default pool sizes, raised to hold LargeSetsPerPool sets of the layout.
+// The default pool sizes, raised to hold a few sets of the layout. A binding already near a
+// default pool's size gets a pool for one set instead: bindless tables of ~262k images times
+// four is a ~1M-descriptor pool, which amdvlk fast-fails creating.
 std::vector<vk::DescriptorPoolSize> LargePoolSizes(std::span<const vk::DescriptorPoolSize> layout) {
 	std::vector<vk::DescriptorPoolSize> sizes(DescriptorPoolSizes.begin(),
 	                                          DescriptorPoolSizes.end());
 	for (const auto& needed: layout) {
-		const auto count = needed.descriptorCount * LargeSetsPerPool;
+		const auto per_pool =
+		    needed.descriptorCount > DescriptorHeap::MaxSampledImages / LargeSetsPerPool
+		        ? 1u
+		        : LargeSetsPerPool;
+		const auto count = needed.descriptorCount * per_pool;
 		if (auto* size = FindSize(sizes, needed.type); size != nullptr) {
 			size->descriptorCount = std::max(size->descriptorCount, count);
 		} else {
@@ -213,6 +220,13 @@ bool DescriptorHeap::Allocate(vk::DescriptorSetLayout layout, Batch& batch) {
 }
 
 void DescriptorHeap::CreateDescriptorPool(std::span<const vk::DescriptorPoolSize> sizes) {
+	{
+		std::string counts;
+		for (const auto& size: sizes) {
+			counts += " " + vk::to_string(size.type) + "=" + std::to_string(size.descriptorCount);
+		}
+		LOGF("DescriptorHeap: create pool maxSets=%u%s\n", DescriptorHeapCount, counts.c_str());
+	}
 	vk::DescriptorPoolCreateInfo create {};
 	create.maxSets       = DescriptorHeapCount;
 	create.poolSizeCount = static_cast<uint32_t>(sizes.size());
