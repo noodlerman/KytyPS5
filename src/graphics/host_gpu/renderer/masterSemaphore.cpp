@@ -3,6 +3,9 @@
 #include "common/assert.h"
 #include "common/debugCounters.h"
 #include "graphics/host_gpu/graphicContext.h"
+#include "graphics/host_gpu/renderer/gpuWorkRing.h"
+
+#include <chrono>
 
 namespace Libs::Graphics {
 
@@ -50,8 +53,33 @@ void MasterSemaphore::Wait(uint64_t tick) {
 
 	Common::DebugCounters::ScopedTimer timer(Common::DebugCounters::Counter::GpuWaits,
 	                                         Common::DebugCounters::Counter::GpuWaitNs);
-	const auto result = m_graphics.device.waitSemaphores(&wait_info, UINT64_MAX);
-	EXIT_NOT_IMPLEMENTED(result != vk::Result::eSuccess);
+	// Wait in slices: a wedged GPU never reaches the tick, and a bounded wait lets a stalled
+	// wait dump the recorded work ring instead of blocking silently forever. Driver pipeline
+	// compiles can legitimately keep the GPU busy for ~45 s, so the dump threshold sits well
+	// above that.
+	const auto begin      = std::chrono::steady_clock::now();
+	auto       next_dump  = begin + std::chrono::seconds(120);
+	for (;;) {
+		const auto result =
+		    m_graphics.device.waitSemaphores(&wait_info, 5'000'000'000ull);
+		if (result == vk::Result::eErrorDeviceLost) {
+			DumpGpuWorkRing("device lost in semaphore wait");
+		}
+		EXIT_NOT_IMPLEMENTED(result != vk::Result::eSuccess &&
+		                      result != vk::Result::eTimeout);
+		if (result == vk::Result::eSuccess) {
+			break;
+		}
+		Refresh();
+		if (IsFree(tick)) {
+			break;
+		}
+		const auto now = std::chrono::steady_clock::now();
+		if (now >= next_dump) {
+			next_dump = now + std::chrono::seconds(120);
+			DumpGpuWorkRing("gpu semaphore wait stalled");
+		}
+	}
 	Refresh();
 }
 

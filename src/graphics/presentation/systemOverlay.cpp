@@ -8,6 +8,7 @@
 #include "common/stringUtils.h"
 #include "gpu_blit_shaders/gpu_imgui_hdr_spv.h"
 #include "graphics/host_gpu/graphicContext.h"
+#include "graphics/host_gpu/renderer/gpuWorkRing.h"
 #include "graphics/presentation/ddsImage.h"
 #include "graphics/presentation/performanceOverlay.h"
 #include "graphics/presentation/precompileNotice.h"
@@ -628,6 +629,9 @@ PFN_vkVoidFunction LoadVulkanFunction(const char* name, void* user_data) {
 }
 
 void CheckVulkanResult(VkResult result) {
+	if (result == VK_ERROR_DEVICE_LOST) {
+		Libs::Graphics::DumpGpuWorkRing("device lost");
+	}
 	EXIT_IF(result != VK_SUCCESS);
 }
 
