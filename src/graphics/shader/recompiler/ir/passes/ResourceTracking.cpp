@@ -873,7 +873,7 @@ private:
 	// its source register (inlined calls pass their arguments in copies), and a V_READLANE_B32 of
 	// a spilled lane at the SGPR the V_WRITELANE_B32 of that lane stored.
 	Value NativeDescriptorSource(Value value, uint32_t reg, uint32_t use_pc,
-	                             bool follow_copies = false) const {
+	                             bool follow_copies = false, uint32_t copy_depth = 0) const {
 		value = value.Resolve();
 		const auto* phi = value.TryInstruction();
 		if (phi == nullptr || phi->GetOpcode() != ValueOpcode::Phi || m_native_cfg.blocks.empty())
@@ -964,8 +964,14 @@ private:
 				--write;
 				if (write->pc < block.start_pc) break;
 				if (RegIndex(write->reg) != reg) continue;
-				if (const auto copied = follow_copies ? CopiedRegister(write->pc, reg) : std::nullopt) {
-					const auto source = NativeDescriptorSource(value, copied->first, copied->second, true);
+				// Register copies can cycle (A's source is B's destination and back); each hop
+				// re-walks the CFG, so the chain is bounded like every other walk here.
+				if (const auto copied = follow_copies && copy_depth < 32u
+				                         ? CopiedRegister(write->pc, reg)
+				                         : std::nullopt) {
+					const auto source =
+					    NativeDescriptorSource(value, copied->first, copied->second, true,
+					                            copy_depth + 1u);
 					if (source == value.Resolve() || source.IsEmpty() ||
 					    (!selected.IsEmpty() && !EquivalentValue(m_program, selected, source)))
 						return value;
