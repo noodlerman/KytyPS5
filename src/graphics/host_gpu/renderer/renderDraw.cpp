@@ -1896,7 +1896,10 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		};
 		const auto* vs_module = state.vertex_info[0].stage.module;
 		NoteGpuWork(GpuWorkKind::Draw, module_hash(vs_module),
-		           module_hash(state.ps_input_info.stage.module));
+		           module_hash(state.ps_input_info.stage.module),
+		           uint64_t {draw.index_count} |
+		               (uint64_t {draw.instance_count & 0x7fffffffu} << 32) |
+		               (draw.indexed ? 1ull << 63 : 0));
 	}
 	const auto  vertex_stages = state.VertexStages();
 	const bool  mesh_active   = state.vertex_info[0].stage.module->info.stage == ShaderType::Mesh;

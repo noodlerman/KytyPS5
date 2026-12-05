@@ -14,7 +14,7 @@ enum class GpuWorkKind : uint32_t {
 	Draw            = 3,
 };
 
-void NoteGpuWork(GpuWorkKind kind, uint64_t shader, uint64_t aux);
+void NoteGpuWork(GpuWorkKind kind, uint64_t shader, uint64_t aux, uint64_t detail = 0);
 void DumpGpuWorkRing(const char* reason);
 
 } // namespace Libs::Graphics

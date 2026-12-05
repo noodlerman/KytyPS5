@@ -14,6 +14,7 @@ namespace {
 struct Entry {
 	uint64_t    shader = 0;
 	uint64_t    aux    = 0;
+	uint64_t    detail = 0;
 	uint32_t    kind   = 0;
 	uint32_t    pad    = 0;
 };
@@ -33,9 +34,9 @@ const char* KindName(uint32_t kind) {
 
 } // namespace
 
-void NoteGpuWork(GpuWorkKind kind, uint64_t shader, uint64_t aux) {
+void NoteGpuWork(GpuWorkKind kind, uint64_t shader, uint64_t aux, uint64_t detail) {
 	const auto slot = g_head.fetch_add(1, std::memory_order_relaxed) % Capacity;
-	g_entries[slot] = Entry {.shader = shader, .aux = aux,
+	g_entries[slot] = Entry {.shader = shader, .aux = aux, .detail = detail,
 	                         .kind   = static_cast<uint32_t>(kind)};
 }
 
@@ -46,8 +47,8 @@ void DumpGpuWorkRing(const char* reason) {
 	     reason);
 	for (size_t i = have; i > 0; i--) {
 		const auto& entry = g_entries[(head - i) % Capacity];
-		LOGF("  [%c] shader=0x%016" PRIx64 " aux=0x%016" PRIx64 "\n",
-		     KindName(entry.kind)[0], entry.shader, entry.aux);
+		LOGF("  [%c] shader=0x%016" PRIx64 " aux=0x%016" PRIx64 " detail=0x%016" PRIx64 "\n",
+		     KindName(entry.kind)[0], entry.shader, entry.aux, entry.detail);
 	}
 }
 
