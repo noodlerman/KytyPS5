@@ -191,9 +191,12 @@ void MainDialogPrivate::Setup(MainDialog* main_dialog) {
 		const auto now = QDateTime::currentDateTime();
 		m_ui->clock_label->setText(now.toString(QStringLiteral("h:mm AP")));
 		m_ui->clock_label->setToolTip(now.toString(QStringLiteral("dddd, MMMM d, yyyy")));
-		const auto reachability = QNetworkInformation::instance()->reachability();
-		const bool online = reachability == QNetworkInformation::Reachability::Site ||
-		                    reachability == QNetworkInformation::Reachability::Online;
+		bool online = true;
+		if (const auto* netinfo = QNetworkInformation::instance()) {
+			const auto reachability = netinfo->reachability();
+			online = reachability == QNetworkInformation::Reachability::Site ||
+			         reachability == QNetworkInformation::Reachability::Online;
+		}
 		m_ui->network_label->setText(online ? tr("Connected") : tr("Offline"));
 	};
 	update_status();
