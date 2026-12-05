@@ -1475,7 +1475,13 @@ void PipelineCache::Start() {
 	// Before the manifest's threads, which give them work.
 	StartHelpers();
 	OpenManifest();
-	for (uint32_t i = 0; i < CompileWorkers; i++) {
+	// amdvlk fast-fails under heavy concurrent pipeline creation; KYTY_COMPILE_WORKERS
+	// lowers the pressure when the driver corrupts its heap.
+	uint32_t compile_workers = CompileWorkers;
+	if (const char* env = std::getenv("KTYTY_COMPILE_WORKERS"); env != nullptr) {
+		compile_workers = std::clamp(std::strtoul(env, nullptr, 10), 1ul, 16ul);
+	}
+	for (uint32_t i = 0; i < compile_workers; i++) {
 		m_workers.emplace_back([this] { CompileWorker(); });
 	}
 	if (Config::AsyncPipelinesEnabled()) {
