@@ -266,10 +266,17 @@ void GraphicContext::LogMemoryBudget() const {
 	vmaGetHeapBudgets(allocator, budgets);
 	for (uint32_t i = 0; i < properties.memoryHeapCount; i++) {
 		LOGF("VMA heap %u: usage=%" PRIu64 ", budget=%" PRIu64 ", allocation=%" PRIu64
-		     ", blocks=%" PRIu64 "\n",
+		     ", blocks=%" PRIu64 ", flags=0x%x size=%" PRIu64 "\n",
 		     i, static_cast<uint64_t>(budgets[i].usage), static_cast<uint64_t>(budgets[i].budget),
 		     static_cast<uint64_t>(budgets[i].statistics.allocationBytes),
-		     static_cast<uint64_t>(budgets[i].statistics.blockBytes));
+		     static_cast<uint64_t>(budgets[i].statistics.blockBytes),
+		     static_cast<uint32_t>(properties.memoryHeaps[i].flags),
+		     static_cast<uint64_t>(properties.memoryHeaps[i].size));
+	}
+	for (uint32_t i = 0; i < properties.memoryTypeCount; i++) {
+		LOGF("VMA type %u: heap=%u flags=0x%x\n", i,
+		     properties.memoryTypes[i].heapIndex,
+		     static_cast<uint32_t>(properties.memoryTypes[i].propertyFlags));
 	}
 	LogVmaAllocationBreakdown();
 }
