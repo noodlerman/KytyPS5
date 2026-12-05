@@ -13,6 +13,7 @@
 #include "graphics/guest_gpu/pm4.h"
 #include "gpu_tiler_shaders/indirect_thread_dispatch_spv.h"
 #include "graphics/host_gpu/graphicContext.h"
+#include "graphics/host_gpu/renderer/gpuWorkRing.h"
 #include "graphics/host_gpu/renderer/image/imageInfo.h"
 #include "graphics/host_gpu/renderer/occlusionQueries.h"
 #include "graphics/host_gpu/renderer/pipeline/descriptors.h"
@@ -538,6 +539,9 @@ void RenderExecutor::DispatchDirect(CommandBuffer& buffer, uint32_t thread_group
 		compute_module = m_context.GetPipelineCache().GetComputeProgram(cs_regs, input_info);
 	}
 	if (compute_module == nullptr) return;
+	NoteGpuWork(GpuWorkKind::Dispatch, cs_regs.cs_regs.data_addr,
+	           uint64_t {thread_group_x} | (uint64_t {thread_group_y} << 21) |
+	               (uint64_t {thread_group_z} << 42));
 	if (use_thread_dimensions) {
 		input_info.dispatch_threads_num[0]    = thread_group_x;
 		input_info.dispatch_threads_num[1]    = thread_group_y;
@@ -804,6 +808,7 @@ void RenderExecutor::DispatchIndirectThreads(CommandBuffer& buffer, uint64_t arg
 	if (compute_module == nullptr) {
 		return;
 	}
+	NoteGpuWork(GpuWorkKind::IndirectDispatch, cs_regs.cs_regs.data_addr, args_addr);
 	const auto& program = input_info.stage.module->info;
 	EXIT_IF(program.bindings.UsesPushData());
 	// Metadata clears are tracked as in the direct path; it does not depend on the size.
@@ -968,6 +973,7 @@ void RenderExecutor::DispatchIndirect(CommandBuffer& buffer, uint64_t args_addr,
 		compute_module = m_context.GetPipelineCache().GetComputeProgram(cs_regs, input_info);
 	}
 	if (compute_module == nullptr) return;
+	NoteGpuWork(GpuWorkKind::IndirectDispatch, cs_regs.cs_regs.data_addr, args_addr);
 	TableDispatchLearn(cs_regs, *compute_module, async_compute, false);
 	buffer.EndRendering();
 	auto& pipeline = m_context.GetPipelineCache().GetComputePipeline(input_info);

@@ -1,3 +1,4 @@
+#include "graphics/host_gpu/renderer/gpuWorkRing.h"
 #include "graphics/host_gpu/renderer/renderDraw.h"
 #include "graphics/shader/shaderCompiler.h"
 #include "graphics/host_gpu/renderer/cxCompat.h"
@@ -1887,6 +1888,15 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 	const bool primitive_restart_enable = state.primitive_restart_enable;
 	if (CopyDepthToColor(buffer, draw, emit, state)) {
 		return;
+	}
+	{
+		const auto module_hash = [](const ShaderModule* module) -> uint64_t {
+			if (module == nullptr) return 0;
+			return module->plan != nullptr ? module->plan->shader_hash : module->id;
+		};
+		const auto* vs_module = state.vertex_info[0].stage.module;
+		NoteGpuWork(GpuWorkKind::Draw, module_hash(vs_module),
+		           module_hash(state.ps_input_info.stage.module));
 	}
 	const auto  vertex_stages = state.VertexStages();
 	const bool  mesh_active   = state.vertex_info[0].stage.module->info.stage == ShaderType::Mesh;
