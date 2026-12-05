@@ -139,6 +139,17 @@ vk::DescriptorSet DescriptorHeap::Commit(vk::DescriptorSetLayout layout) {
 
 vk::DescriptorSet DescriptorHeap::CommitPersistent(vk::DescriptorSetLayout layout) {
 	const auto&                  sizes = LayoutSizes(layout);
+	bool oversized = false;
+	for (const auto& size: sizes) {
+		oversized = oversized || size.descriptorCount > 65536;
+	}
+	if (oversized) {
+		std::string counts;
+		for (const auto& size: sizes) {
+			counts += " " + vk::to_string(size.type) + "=" + std::to_string(size.descriptorCount);
+		}
+		LOGF("DescriptorHeap: persistent set%s\n", counts.c_str());
+	}
 	vk::DescriptorPoolCreateInfo create {};
 	create.maxSets       = 1;
 	create.poolSizeCount = static_cast<uint32_t>(sizes.size());
