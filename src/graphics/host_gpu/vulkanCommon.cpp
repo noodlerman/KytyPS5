@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <deque>
+#include <mutex>
+#include <unordered_map>
 
 VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
@@ -160,6 +163,39 @@ static int ShaderModuleCrashFilter(EXCEPTION_POINTERS* info) {
 }
 #endif
 
+namespace {
+// SPIR-V words of the last kSpirvRegistryMax compiled modules, keyed by the
+// vk::ShaderModule handle, so a pipeline-creation failure can dump its input
+// (vkCreate*Pipelines does not say which shader the driver rejected).
+constexpr size_t                                        kSpirvRegistryMax = 512;
+std::mutex                                              g_spirv_registry_mutex;
+std::unordered_map<uint64_t, std::vector<uint32_t>>     g_spirv_registry;
+std::deque<uint64_t>                                    g_spirv_registry_order;
+} // namespace
+
+void RegisterShaderModuleSpirv(uint64_t shader_module, std::span<const uint32_t> code) {
+	if (code.empty()) {
+		return;
+	}
+	std::lock_guard lock(g_spirv_registry_mutex);
+	const auto      [it, inserted] =
+	    g_spirv_registry.try_emplace(shader_module, code.begin(), code.end());
+	if (!inserted) {
+		return;
+	}
+	g_spirv_registry_order.push_back(shader_module);
+	while (g_spirv_registry_order.size() > kSpirvRegistryMax) {
+		g_spirv_registry.erase(g_spirv_registry_order.front());
+		g_spirv_registry_order.pop_front();
+	}
+}
+
+std::vector<uint32_t> ShaderModuleSpirv(uint64_t shader_module) {
+	std::lock_guard lock(g_spirv_registry_mutex);
+	const auto      it = g_spirv_registry.find(shader_module);
+	return it == g_spirv_registry.end() ? std::vector<uint32_t> {} : it->second;
+}
+
 vk::ShaderModule CompileSPV(std::span<const uint32_t> code, vk::Device device) {
 	vk::ShaderModuleCreateInfo create_info {};
 	create_info.codeSize    = code.size_bytes();
@@ -190,6 +226,9 @@ vk::ShaderModule CompileSPV(std::span<const uint32_t> code, vk::Device device) {
 			std::fclose(f);
 		}
 	}
+	RegisterShaderModuleSpirv(reinterpret_cast<uint64_t>(
+	                              static_cast<vk::ShaderModule::CType>(module)),
+	                          code);
 	RequireVulkanSuccess(result, "create SPIR-V shader module");
 	return module;
 }

@@ -743,10 +743,15 @@ static vk::Result CreateComputePipeline(GraphicContext& graphics, PipelineCache:
 	comp_shader_stage_info.stage  = vk::ShaderStageFlagBits::eCompute;
 	comp_shader_stage_info.module = module.module;
 	comp_shader_stage_info.pName  = "main";
-	const auto wave_size = module.info.wave_size;
+	// requiredSubgroupSize is the HOST subgroup width, not the guest wave size: a wave64 guest
+	// on a 32-wide host was compiled for the lane_count==2 halves path and must be pinned to 32
+	// (KYTY_NO_COMPUTE_WAVE64 forces that on wave64 devices; amdvlk faults compiling the wave64
+	// form of some subgroup-op-heavy shaders, e.g. cs b696f772790d801c).
+	const auto guest_wave = module.info.wave_size;
+	const auto host_wave  = guest_wave == 64u && !graphics.SupportsComputeWave64() ? 32u : guest_wave;
 	if (graphics.compute_subgroup_size_control_enabled &&
-	    wave_size >= graphics.min_subgroup_size && wave_size <= graphics.max_subgroup_size) {
-		comp_subgroup_size.requiredSubgroupSize = wave_size;
+	    host_wave >= graphics.min_subgroup_size && host_wave <= graphics.max_subgroup_size) {
+		comp_subgroup_size.requiredSubgroupSize = host_wave;
 		comp_shader_stage_info.pNext            = &comp_subgroup_size;
 	}
 
@@ -771,12 +776,50 @@ static vk::Result CreateComputePipeline(GraphicContext& graphics, PipelineCache:
 
 	const ScopedDriverCreation creation({"cs", nullptr, nullptr, nullptr},
 	                                    {module.info.shader_hash, 0, 0, 0});
+	vk::Result result;
 #if defined(_WIN32)
 	Common::HostException::GuardedRegion guarded;
-	return CreateComputePipelineImpl(graphics.device, driver_cache, info, pipeline.pipeline);
+	result = CreateComputePipelineImpl(graphics.device, driver_cache, info, pipeline.pipeline);
 #else
-	return graphics.device.createComputePipelines(driver_cache, 1, &info, nullptr, &pipeline.pipeline);
+	result = graphics.device.createComputePipelines(driver_cache, 1, &info, nullptr,
+	                                                &pipeline.pipeline);
 #endif
+	if (result != vk::Result::eSuccess) {
+		// Dump the SPIR-V and the descriptor layout so the rejection can be replayed
+		// offline; vkCreateComputePipelines does not say what the driver disliked.
+		try {
+			const auto dir = Config::GetShaderLogFolder();
+			Common::File::CreateDirectories(dir);
+			const auto words = ShaderModuleSpirv(reinterpret_cast<uint64_t>(
+			    static_cast<vk::ShaderModule::CType>(module.module)));
+			if (!words.empty()) {
+				const auto path =
+				    dir / fmt::format("compute_fail_{:016x}.spv", module.info.shader_hash);
+				Common::File file(path);
+				if (!file.IsInvalid()) {
+					file.Write(words.data(), words.size() * sizeof(uint32_t));
+				}
+			}
+			std::string text = fmt::format("result={} hash={:016x} spirv_words={} bindings={}\n",
+			                               vk::to_string(result), module.info.shader_hash,
+			                               words.size(), descriptor_bindings.size());
+			for (const auto& binding: descriptor_bindings) {
+				text += fmt::format("  binding={} type={} count={} stages={:#x}\n",
+				                    binding.binding,
+				                    static_cast<int>(binding.descriptorType),
+				                    binding.descriptorCount,
+				                    static_cast<uint32_t>(binding.stageFlags));
+			}
+			const auto txt = dir / fmt::format("compute_fail_{:016x}.txt",
+			                                   module.info.shader_hash);
+			Common::File file(txt);
+			if (!file.IsInvalid()) {
+				file.Write(text.data(), text.size());
+			}
+		} catch (...) {
+		}
+	}
+	return result;
 }
 
 void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& pipeline,

@@ -31,6 +31,11 @@ vk::Format  VulkanFormat(Prospero::BufferFormat guest_format);
 [[nodiscard]] bool DriverHeapCorruptShader(uint64_t shader_hash);
 void        RequireVulkanSuccess(vk::Result result, const char* operation);
 vk::ShaderModule CompileSPV(std::span<const uint32_t> code, vk::Device device);
+// The SPIR-V words of recently compiled shader modules, keyed by the vk::ShaderModule
+// handle value, so a pipeline-creation failure can dump its input. Bounded ring.
+void                 RegisterShaderModuleSpirv(uint64_t shader_module,
+                                               std::span<const uint32_t> code);
+[[nodiscard]] std::vector<uint32_t> ShaderModuleSpirv(uint64_t shader_module);
 vk::Pipeline     CreateComputePipeline(vk::Device device, std::span<const uint32_t> code,
                                        vk::PipelineLayout layout, const char* operation);
 

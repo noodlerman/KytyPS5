@@ -6,6 +6,8 @@
 #include "common/threads.h"
 #include "graphics/host_gpu/vulkanCommon.h" // IWYU pragma: export
 
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <span>
@@ -113,7 +115,14 @@ struct GraphicContext {
 	}
 
 	[[nodiscard]] bool SupportsComputeWave64() const noexcept {
-		return subgroup_size == 64u || compute_subgroup_size_control_enabled;
+		// KYTY_NO_COMPUTE_WAVE64=1 compiles compute shaders for 32-wide host subgroups
+		// (the lane_count==2 halves path) even when the device does wave64; a driver that
+		// mistranslates wave64 subgroup ops can be dodged this way.
+		static const bool disabled = [] {
+			const char* value = std::getenv("KYTY_NO_COMPUTE_WAVE64");
+			return value != nullptr && std::strcmp(value, "0") != 0;
+		}();
+		return !disabled && (subgroup_size == 64u || compute_subgroup_size_control_enabled);
 	}
 
 	[[nodiscard]] vk::DeviceSize StorageMinAlignment() const {

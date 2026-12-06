@@ -11,3 +11,4 @@ cmake-build-debug/
 _PipelineCache/
 CMakeUserPresets.json
 tools/pipeline-share-server/target/
+tools/spvtest/*.exe
