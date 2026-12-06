@@ -45,6 +45,18 @@ void DumpGpuWorkRing(const char* reason) {
 	const auto have = head < Capacity ? head : Capacity;
 	LOGF("GPU work ring (%" PRIu64 " recorded, dumping last %zu) after %s:\n", head, have,
 	     reason);
+	// Also write straight to a file: on device loss the process dies before stdio flushes,
+	// which used to lose the whole dump.
+	if (FILE* file = std::fopen("gpu_work_ring.txt", "w")) {
+		std::fprintf(file, "GPU work ring (%" PRIu64 " recorded) after %s:\n", head, reason);
+		for (size_t i = have; i > 0; i--) {
+			const auto& entry = g_entries[(head - i) % Capacity];
+			std::fprintf(file, "  [%c] shader=0x%016" PRIx64 " aux=0x%016" PRIx64
+			                    " detail=0x%016" PRIx64 "\n",
+			             KindName(entry.kind)[0], entry.shader, entry.aux, entry.detail);
+		}
+		std::fclose(file);
+	}
 	for (size_t i = have; i > 0; i--) {
 		const auto& entry = g_entries[(head - i) % Capacity];
 		LOGF("  [%c] shader=0x%016" PRIx64 " aux=0x%016" PRIx64 " detail=0x%016" PRIx64 "\n",
